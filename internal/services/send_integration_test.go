@@ -678,8 +678,8 @@ func TestSendI14_RefusedBodies(t *testing.T) {
 
 // I15: the start with an unknown provider fails and lists the permitted values.
 func TestSendI15_Provider(t *testing.T) {
-	_, err := env.StartE(t, testserver.WithConfigure(func(c *config.Config) { c.Provider = "ses" }))
-	if err == nil || !strings.Contains(err.Error(), "EMAIL_PROVIDER") || !strings.Contains(err.Error(), "smtp") {
+	_, err := env.StartE(t, testserver.WithConfigure(func(c *config.Config) { c.Provider = "sendgrid" }))
+	if err == nil || !strings.Contains(err.Error(), "EMAIL_PROVIDER") || !strings.Contains(err.Error(), "smtp") || !strings.Contains(err.Error(), "ses") {
 		t.Fatalf("error = %v", err)
 	}
 	srv := started(t)
