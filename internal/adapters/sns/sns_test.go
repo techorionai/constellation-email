@@ -202,8 +202,8 @@ func TestU7_SubscriptionConfirmation(t *testing.T) {
 
 	t.Run("4 redirect", func(t *testing.T) {
 		srv.ResetRequests()
-		srv.ConfirmRedirect = true
-		t.Cleanup(func() { srv.ConfirmRedirect = false })
+		srv.SetConfirmRedirect(true)
+		t.Cleanup(func() { srv.SetConfirmRedirect(false) })
 		d, _ := newDecoder(t, srv)
 		if _, err := decode(d, sub("s-redirect", snstest.ConfirmURL())); err == nil {
 			t.Fatal("want an error")
@@ -217,8 +217,8 @@ func TestU7_SubscriptionConfirmation(t *testing.T) {
 	})
 
 	t.Run("5 slow server", func(t *testing.T) {
-		srv.ConfirmSlow = true
-		t.Cleanup(func() { srv.ConfirmSlow = false })
+		srv.SetConfirmSlow(true)
+		t.Cleanup(func() { srv.SetConfirmSlow(false) })
 		d, _ := newDecoder(t, srv)
 		start := time.Now()
 		if _, err := decode(d, sub("s-slow", snstest.ConfirmURL())); err == nil {

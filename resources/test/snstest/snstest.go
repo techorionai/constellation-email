@@ -49,13 +49,11 @@ type Server struct {
 	ca    *ca
 	srv   *httptest.Server
 
-	mu       sync.Mutex
-	certs    map[string]*served
-	requests []string
-	// ConfirmRedirect makes a GET of a subscribe URL answer with a redirect.
-	ConfirmRedirect bool
-	// ConfirmSlow makes a GET of a subscribe URL give no answer for 20 seconds.
-	ConfirmSlow bool
+	mu              sync.Mutex
+	certs           map[string]*served
+	requests        []string
+	confirmRedirect bool
+	confirmSlow     bool
 	// Default is a valid certificate.
 	Default *Cert
 	seq     int
@@ -156,7 +154,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.requests = append(s.requests, r.URL.RequestURI())
 	cert := s.certs[r.URL.Path]
-	redirect, slow := s.ConfirmRedirect, s.ConfirmSlow
+	redirect, slow := s.confirmRedirect, s.confirmSlow
 	s.mu.Unlock()
 	if cert == nil {
 		if r.URL.Path == "/" {
@@ -187,6 +185,20 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	default:
 		_, _ = w.Write(cert.pem)
 	}
+}
+
+// SetConfirmRedirect makes a GET of a subscribe URL answer with a redirect.
+func (s *Server) SetConfirmRedirect(v bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.confirmRedirect = v
+}
+
+// SetConfirmSlow makes a GET of a subscribe URL give no answer for 20 seconds.
+func (s *Server) SetConfirmSlow(v bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.confirmSlow = v
 }
 
 // Options returns the options that give the test trust to a decoder.
