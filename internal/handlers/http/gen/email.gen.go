@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -411,6 +412,39 @@ type EmailNotFound struct {
 	Type string `json:"type"`
 }
 
+// EmailNotificationRefused The service refused the notification. The request has no principal. The problem does not say which check failed. The response has the no-store headers.
+type EmailNotificationRefused struct {
+	// Code Stable code that a machine can read, for example `ticket_not_found`.
+	Code string `json:"code"`
+
+	// Detail Explanation of this occurrence of the problem. It contains no internal data.
+	Detail *string `json:"detail,omitempty"`
+
+	// Errors Field errors. Only for validation errors.
+	Errors *[]FieldError `json:"errors,omitempty"`
+
+	// Instance URI reference of this occurrence. It contains no personal data and no secret.
+	Instance *string `json:"instance,omitempty"`
+
+	// MissingScopes Permissions that the principal lacks. An agent uses them to ask the user for approval.
+	MissingScopes *[]PermissionKey `json:"missingScopes,omitempty"`
+
+	// RequestId ID of the request. An operator uses it to find the error in the logs.
+	RequestId *string `json:"requestId,omitempty"`
+
+	// Status HTTP status code.
+	Status int32 `json:"status"`
+
+	// Title Short summary of the problem. It contains no internal data.
+	Title string `json:"title"`
+
+	// TraceId ID of the trace. An operator uses it to find the error in the traces.
+	TraceId *string `json:"traceId,omitempty"`
+
+	// Type URI reference that identifies the problem type.
+	Type string `json:"type"`
+}
+
 // EmailRequestInProgress A request with the same idempotency key is in progress. The response has the no-store headers. It always has the Retry-After header.
 type EmailRequestInProgress struct {
 	// Code Stable code that a machine can read, for example `ticket_not_found`.
@@ -674,6 +708,11 @@ type MessageThreading struct {
 // PermissionKey Key of a permission in the form `<app>:<resource>:<action>`, for example `helpdesk:ticket:write`.
 // The only exception is `identity:admin`, the permission of full administration of the identity service.
 type PermissionKey = string
+
+// ProviderKey The key of an email provider in the service configuration. The path of a provider notification has it.
+// The contract does not list the keys. The operator of the service selects the providers with the configuration.
+// A key that the configuration does not have gives 403 `notification_refused`, the same as a failed authenticity check.
+type ProviderKey = string
 
 // RecipientKind Kind of a recipient.
 type RecipientKind string
@@ -964,6 +1003,9 @@ type MessagesSendParams struct {
 	IdempotencyKey *IdempotencyKeyHeader `json:"Idempotency-Key,omitempty"`
 }
 
+// ProviderNotificationsReceiveTextBody defines parameters for ProviderNotificationsReceive.
+type ProviderNotificationsReceiveTextBody = string
+
 // SenderRulesListParams defines parameters for SenderRulesList.
 type SenderRulesListParams struct {
 	// PageToken Opaque token from `nextPageToken` of the previous page.
@@ -999,6 +1041,9 @@ type TemplatesListParams struct {
 
 // MessagesSendJSONRequestBody defines body for MessagesSend for application/json ContentType.
 type MessagesSendJSONRequestBody = SendMessageRequest
+
+// ProviderNotificationsReceiveTextRequestBody defines body for ProviderNotificationsReceive for text/plain ContentType.
+type ProviderNotificationsReceiveTextRequestBody = ProviderNotificationsReceiveTextBody
 
 // SenderRulesCreateJSONRequestBody defines body for SenderRulesCreate for application/json ContentType.
 type SenderRulesCreateJSONRequestBody = SenderRuleCreate
@@ -1088,6 +1133,9 @@ type ServerInterface interface {
 
 	// (GET /v1/messages/{id})
 	MessagesGet(w http.ResponseWriter, r *http.Request, id ResourceId)
+
+	// (POST /v1/provider-notifications/{provider})
+	ProviderNotificationsReceive(w http.ResponseWriter, r *http.Request, provider ProviderKey)
 
 	// (GET /v1/sender-rules)
 	SenderRulesList(w http.ResponseWriter, r *http.Request, params SenderRulesListParams)
@@ -1278,6 +1326,32 @@ func (siw *ServerInterfaceWrapper) MessagesGet(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.MessagesGet(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ProviderNotificationsReceive operation middleware
+func (siw *ServerInterfaceWrapper) ProviderNotificationsReceive(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider ProviderKey
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ProviderNotificationsReceive(w, r, provider)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1760,6 +1834,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/messages", wrapper.MessagesList)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/messages", wrapper.MessagesSend)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/messages/{id}", wrapper.MessagesGet)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/provider-notifications/{provider}", wrapper.ProviderNotificationsReceive)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sender-rules", wrapper.SenderRulesList)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sender-rules", wrapper.SenderRulesCreate)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/sender-rules/{id}", wrapper.SenderRulesDelete)
@@ -2353,6 +2428,181 @@ type MessagesGet503ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response MessagesGet503ApplicationProblemPlusJSONResponse) VisitMessagesGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ProviderNotificationsReceiveRequestObject struct {
+	Provider ProviderKey `json:"provider"`
+	Body     *ProviderNotificationsReceiveTextRequestBody
+}
+
+type ProviderNotificationsReceiveResponseObject interface {
+	VisitProviderNotificationsReceiveResponse(w http.ResponseWriter) error
+}
+
+type ProviderNotificationsReceive204ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type ProviderNotificationsReceive204Response struct {
+	Headers ProviderNotificationsReceive204ResponseHeaders
+}
+
+func (response ProviderNotificationsReceive204Response) VisitProviderNotificationsReceiveResponse(w http.ResponseWriter) error {
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(204)
+	return nil
+}
+
+type ProviderNotificationsReceive400ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type ProviderNotificationsReceive400ApplicationProblemPlusJSONResponse struct {
+	Body    EmailBadRequest
+	Headers ProviderNotificationsReceive400ResponseHeaders
+}
+
+func (response ProviderNotificationsReceive400ApplicationProblemPlusJSONResponse) VisitProviderNotificationsReceiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ProviderNotificationsReceive403ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type ProviderNotificationsReceive403ApplicationProblemPlusJSONResponse struct {
+	Body    EmailNotificationRefused
+	Headers ProviderNotificationsReceive403ResponseHeaders
+}
+
+func (response ProviderNotificationsReceive403ApplicationProblemPlusJSONResponse) VisitProviderNotificationsReceiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ProviderNotificationsReceive413ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type ProviderNotificationsReceive413ApplicationProblemPlusJSONResponse struct {
+	Body    EmailContentTooLarge
+	Headers ProviderNotificationsReceive413ResponseHeaders
+}
+
+func (response ProviderNotificationsReceive413ApplicationProblemPlusJSONResponse) VisitProviderNotificationsReceiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ProviderNotificationsReceive429ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+	RetryAfter   int32
+}
+
+type ProviderNotificationsReceive429ApplicationProblemPlusJSONResponse struct {
+	Body    EmailTooManyRequests
+	Headers ProviderNotificationsReceive429ResponseHeaders
+}
+
+func (response ProviderNotificationsReceive429ApplicationProblemPlusJSONResponse) VisitProviderNotificationsReceiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ProviderNotificationsReceive500ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type ProviderNotificationsReceive500ApplicationProblemPlusJSONResponse struct {
+	Body    EmailInternalServerError
+	Headers ProviderNotificationsReceive500ResponseHeaders
+}
+
+func (response ProviderNotificationsReceive500ApplicationProblemPlusJSONResponse) VisitProviderNotificationsReceiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ProviderNotificationsReceive503ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+	RetryAfter   *int32
+}
+
+type ProviderNotificationsReceive503ApplicationProblemPlusJSONResponse struct {
+	Body    EmailServiceUnavailable
+	Headers ProviderNotificationsReceive503ResponseHeaders
+}
+
+func (response ProviderNotificationsReceive503ApplicationProblemPlusJSONResponse) VisitProviderNotificationsReceiveResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -4750,6 +5000,9 @@ type StrictServerInterface interface {
 	// (GET /v1/messages/{id})
 	MessagesGet(ctx context.Context, request MessagesGetRequestObject) (MessagesGetResponseObject, error)
 
+	// (POST /v1/provider-notifications/{provider})
+	ProviderNotificationsReceive(ctx context.Context, request ProviderNotificationsReceiveRequestObject) (ProviderNotificationsReceiveResponseObject, error)
+
 	// (GET /v1/sender-rules)
 	SenderRulesList(ctx context.Context, request SenderRulesListRequestObject) (SenderRulesListResponseObject, error)
 
@@ -4904,6 +5157,40 @@ func (sh *strictHandler) MessagesGet(w http.ResponseWriter, r *http.Request, id 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(MessagesGetResponseObject); ok {
 		if err := validResponse.VisitMessagesGetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ProviderNotificationsReceive operation middleware
+func (sh *strictHandler) ProviderNotificationsReceive(w http.ResponseWriter, r *http.Request, provider ProviderKey) {
+	var request ProviderNotificationsReceiveRequestObject
+
+	request.Provider = provider
+
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't read body: %w", err))
+		return
+	}
+	body := ProviderNotificationsReceiveTextRequestBody(data)
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ProviderNotificationsReceive(ctx, request.(ProviderNotificationsReceiveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ProviderNotificationsReceive")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ProviderNotificationsReceiveResponseObject); ok {
+		if err := validResponse.VisitProviderNotificationsReceiveResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

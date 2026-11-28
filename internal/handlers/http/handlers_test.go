@@ -49,8 +49,13 @@ func TestU5_ScopeTable(t *testing.T) {
 		"PATCH /v1/templates/{id}":     "email:template:write",
 		"DELETE /v1/templates/{id}":    "email:template:write",
 	}
-	if len(table) != len(want) {
-		t.Fatalf("the table has %d routes, want %d: %v", len(table), len(want), table)
+	// The provider webhook has no bearer token, so its entry has no scopes.
+	const public = "POST /v1/provider-notifications/{provider}"
+	if got, ok := table[public]; !ok || got == nil || len(got) != 0 {
+		t.Errorf("%s: scopes = %v (present %v), want an empty list", public, got, ok)
+	}
+	if len(table) != len(want)+1 {
+		t.Fatalf("the table has %d routes, want %d: %v", len(table), len(want)+1, table)
 	}
 	for route, scope := range want {
 		if got := table[route]; len(got) != 1 || got[0] != scope {

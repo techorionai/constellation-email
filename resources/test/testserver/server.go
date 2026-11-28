@@ -24,9 +24,11 @@ import (
 	"github.com/techorionai/constellation-platform-go/retention"
 	"github.com/techorionai/constellation-platform-go/secrets"
 
+	"github.com/techorionai/constellation-email/internal/adapters/ses"
 	"github.com/techorionai/constellation-email/internal/config"
 	"github.com/techorionai/constellation-email/internal/domain"
 	"github.com/techorionai/constellation-email/internal/services"
+	"github.com/techorionai/constellation-email/resources/test/snstest"
 )
 
 type settings struct {
@@ -39,6 +41,12 @@ type settings struct {
 	panicPath bool
 	smtpAddr  string
 	afterSend func(domain.MessageID) bool
+	ses       *sesSetup
+}
+
+type sesSetup struct {
+	endpoint string
+	sns      *snstest.Server
 }
 
 // Option changes a test server.
@@ -69,6 +77,14 @@ func WithAfterSend(f func(domain.MessageID) bool) Option {
 // an ACL user that has the key pattern ~email:*, the two stream selectors,
 // and the audit producer selector of platform-go, as in production.
 func WithDefaultValkeyUser() Option { return func(s *settings) { s.noACL = true } }
+
+// WithSES makes the service use the provider ses with an emulator at the endpoint.
+// The SNS decoder trusts the test publisher sns. The SES sender uses the
+// Message-ID form of the emulator, and the credentials come from the environment
+// of the test process.
+func WithSES(endpoint string, sns *snstest.Server) Option {
+	return func(s *settings) { s.ses = &sesSetup{endpoint: endpoint, sns: sns} }
+}
 
 // PanicPath is the path of the test route that panics. WithPanicRoute adds it.
 const PanicPath = "/test/panic"
@@ -161,6 +177,7 @@ func (e *Env) StartE(t testing.TB, opts ...Option) (*Server, error) {
 	job := retention.Config{Interval: time.Hour, BatchSize: retention.DefaultBatchSize}
 	cfg.Retention = config.Retention{
 		Outbox: job, EventStream: job, AuditOutbox: job, AuditStream: job, Messages: job, IdempotencyKeys: job,
+		ProviderNotifications: job,
 	}
 	valkeyUser := ""
 	if !s.noACL {
@@ -174,6 +191,14 @@ func (e *Env) StartE(t testing.TB, opts ...Option) (*Server, error) {
 	cfg.Identity.URL = e.IssuerURL
 	cfg.Identity.Timeout = 10 * time.Second
 	cfg.Identity.AllowInsecureHTTP = true
+	if s.ses != nil {
+		cfg.Provider = "ses"
+		cfg.SES = config.SES{ //nolint:gosec // The secret name is not a credential. The credentials come from the environment.
+			Region: "us-east-1", Endpoint: s.ses.endpoint, AllowInsecure: true, Timeout: 5 * time.Second, MaxMessageBytes: 10 << 20,
+			SecretAccessKeySecret: "ses/secret-access-key",
+			SNS:                   config.SESSNS{TopicARNs: []string{snstest.TopicARN}, MaxAge: time.Hour},
+		}
+	}
 	for _, f := range s.configure {
 		f(&cfg)
 	}
@@ -182,6 +207,13 @@ func (e *Env) StartE(t testing.TB, opts ...Option) (*Server, error) {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	svcOpts := []services.Option{services.WithLogger(logger)}
+	if s.ses != nil {
+		// The default AWS chain reads these values. The emulator does not check them.
+		t.Setenv("AWS_ACCESS_KEY_ID", "test")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+		t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+		svcOpts = append(svcOpts, services.WithProviderOptions("ses", services.SESTestOptions([]ses.Option{ses.WithEmulatorMessageID()}, s.ses.sns.Options())))
+	}
 	if s.afterSend != nil {
 		svcOpts = append(svcOpts, services.WithAfterSend(s.afterSend))
 	}

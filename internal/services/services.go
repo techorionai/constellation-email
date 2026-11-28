@@ -55,6 +55,7 @@ import (
 	"github.com/techorionai/constellation-email/internal/domain"
 	httpapi "github.com/techorionai/constellation-email/internal/handlers/http"
 	"github.com/techorionai/constellation-email/internal/ports/messages"
+	"github.com/techorionai/constellation-email/internal/ports/providernotices"
 	"github.com/techorionai/constellation-email/internal/ports/sendqueue"
 	"github.com/techorionai/constellation-email/migrations"
 )
@@ -64,15 +65,30 @@ import (
 const appName = "email"
 
 type options struct {
-	log        *slog.Logger
-	clock      func() time.Time
-	testRoutes map[string]http.Handler
-	afterSend  func(domain.MessageID) bool
+	// providerOpts has the test options of each provider, by the value of
+	// EMAIL_PROVIDER. The file of the provider reads its own entry.
+	providerOpts map[string][]any
+	log          *slog.Logger
+	clock        func() time.Time
+	testRoutes   map[string]http.Handler
+	afterSend    func(domain.MessageID) bool
 }
 
 // Option changes the composition. The options are for tests. Production code
 // uses the config.
 type Option func(*options)
+
+// WithProviderOptions adds test options for the provider with this value of
+// EMAIL_PROVIDER. The file of the provider defines the type of the options and
+// ignores the options of other providers. Tests use it. Production code does not.
+func WithProviderOptions(provider string, opts ...any) Option {
+	return func(o *options) {
+		if o.providerOpts == nil {
+			o.providerOpts = map[string][]any{}
+		}
+		o.providerOpts[provider] = append(o.providerOpts[provider], opts...)
+	}
+}
 
 // WithLogger sets the logger of the service.
 func WithLogger(l *slog.Logger) Option { return func(o *options) { o.log = l } }
@@ -285,9 +301,16 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	if err != nil {
 		return nil, fmt.Errorf("secrets: %w", err)
 	}
-	sender, err := providers[cfg.Provider].build(ctx, cfg, secrets.NewService(ring, secretspg.NewRepository(a.db.Pool)))
+	o.log = log
+	prov, err := providers[cfg.Provider].build(ctx, cfg, secrets.NewService(ring, secretspg.NewRepository(a.db.Pool)), o)
 	if err != nil {
 		return nil, fmt.Errorf("make the provider %q: %w", cfg.Provider, err)
+	}
+	sender := prov.sender
+	// Only the selected provider has a decoder, and only if it has notifications.
+	decoders := providernotices.Static{}
+	if prov.decoder != nil {
+		decoders[cfg.Provider] = prov.decoder
 	}
 	if err := CheckProviderLimits(sender.Capabilities()); err != nil {
 		return nil, err
@@ -307,6 +330,7 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	templateRepo := postgres.NewTemplates(a.db.Pool)
 	ruleRepo := postgres.NewSenderRules(a.db.Pool)
 	suppressionRepo := postgres.NewSuppressions(a.db.Pool)
+	deliveryStore := postgres.NewDeliveries(a.db.Pool)
 	sendWorker, err := worker.New(worker.Deps{
 		Messages: messageStore, Suppressions: suppressionRepo, Rules: ruleRepo, Queue: queue, Sender: sender, Tx: tx,
 		Provider: cfg.Provider, Policy: retryPolicy(cfg.Worker),
@@ -358,6 +382,15 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	}
 	base := commands.Base{
 		Tx: tx, Audit: auditWriter, Refusals: refusals, NotifyAudit: auditRelay.Notify, Log: log, Now: o.clock,
+	}
+	gate := commands.NewNotificationGate(o.clock)
+	notifyBase := base
+	notifyBase.ClientID = cfg.Client.ID
+	recordNotification, err := commands.NewRecordProviderNotification(commands.RecordProviderNotificationDeps{
+		Base: notifyBase, Decoders: decoders, Store: deliveryStore, Gate: gate, Events: eventWriter, NotifyEvents: eventsRelay.Notify,
+	})
+	if err != nil {
+		return nil, err
 	}
 	templateDeps := commands.TemplateDeps{Base: base, Repo: templateRepo}
 	ruleDeps := commands.SenderRuleDeps{Base: base, Repo: ruleRepo}
@@ -416,6 +449,9 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 		DeleteSuppression: decorators.ApplyTracingNoResult(decorators.ApplyLoggingNoResult[commands.DeleteSuppression](deleteSuppression, "DeleteSuppression", observe...), "DeleteSuppression"),
 		ListSuppressions:  decorators.ApplyTracing(decorators.ApplyLogging(queries.NewListSuppressions(suppressionRepo), "ListSuppressions", observe...), "ListSuppressions"),
 		LookupSuppression: decorators.ApplyTracing(decorators.ApplyLogging(queries.NewLookupSuppression(suppressionRepo), "LookupSuppression", observe...), "LookupSuppression"),
+
+		RecordProviderNotification: decorators.ApplyTracingNoResult(decorators.ApplyLoggingNoResult[commands.RecordProviderNotification](recordNotification, "RecordProviderNotification", observe...), "RecordProviderNotification"),
+		NotificationGate:           gate,
 
 		SendMessage:  decorators.ApplyTracing(decorators.ApplyLogging(sendMessage, "SendMessage", observe...), "SendMessage"),
 		GetMessage:   decorators.ApplyTracing(decorators.ApplyLogging(queries.NewGetMessage(messageStore), "GetMessage", observe...), "GetMessage"),
@@ -596,8 +632,18 @@ func (a *App) messageJobs(store messages.Store, queue sendqueue.Queue) ([]retent
 	if err != nil {
 		return nil, fmt.Errorf("make the idempotency key purger: %w", err)
 	}
+	notificationPurger, err := retentionpg.NewTablePurger(a.db.Pool, retentionpg.TableSpec{
+		Table: "provider_notifications", TimeColumn: "received_at", KeyColumn: "notification_id",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("make the provider notification purger: %w", err)
+	}
 	r := a.cfg.Retention
 	return []retention.Job{
+		{
+			Name: "provider_notifications", Config: r.ProviderNotifications, DefaultPeriod: config.DefaultProviderNotificationRetentionPeriod,
+			Purger: notificationPurger,
+		},
 		{Name: "messages", Config: r.Messages, DefaultPeriod: config.DefaultMessageRetentionPeriod, Purger: worker.Purger{Store: store, Queue: queue}},
 		{Name: "idempotency_keys", Config: r.IdempotencyKeys, DefaultPeriod: config.DefaultMessageRetentionPeriod, Purger: keyPurger},
 	}, nil

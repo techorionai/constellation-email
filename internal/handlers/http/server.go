@@ -154,6 +154,12 @@ type Deps struct {
 	ListSuppressions  executor.ExecutorWithReturn[queries.ListSuppressions, queries.ListSuppressionsResult]
 	LookupSuppression executor.ExecutorWithReturn[queries.LookupSuppression, domain.Suppression]
 
+	// RecordProviderNotification handles the request of an email provider. The
+	// route has no bearer token. NotificationGate limits the route before the
+	// handler reads the body.
+	RecordProviderNotification executor.Executor[commands.RecordProviderNotification]
+	NotificationGate           *commands.NotificationGate
+
 	SendMessage  executor.ExecutorWithReturn[commands.SendMessage, domain.Message]
 	GetMessage   executor.ExecutorWithReturn[queries.GetMessage, domain.Message]
 	ListMessages executor.ExecutorWithReturn[queries.ListMessages, queries.ListMessagesResult]
@@ -200,7 +206,7 @@ func New(d Deps) *Server {
 // panic recovery and the body limit. The chain of each /v1 route is the token
 // check, the scope check, and then the handler.
 func (s *Server) Handler() http.Handler {
-	strict := gen.NewStrictHandlerWithOptions(s, nil, gen.StrictHTTPServerOptions{
+	strict := gen.NewStrictHandlerWithOptions(s, []gen.StrictMiddlewareFunc{withRequest}, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  s.requestError,
 		ResponseErrorHandlerFunc: s.responseError,
 	})
@@ -328,6 +334,11 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			return
 		}
 		scopes, ok := s.d.Scopes[r.Pattern]
+		if ok && len(scopes) == 0 && r.Pattern == notificationPattern {
+			// The provider has no bearer token. The command checks the request.
+			s.notificationPrecheck(next).ServeHTTP(w, r)
+			return
+		}
 		if !ok || s.authMW == nil {
 			s.log.ErrorContext(r.Context(), "a /v1 route has no scope table entry or the service has no verifier", "pattern", r.Pattern)
 			s.writeProblem(w, r, http.StatusInternalServerError, "auth_not_configured", "Authentication not configured", "The server has an internal error.")

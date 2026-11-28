@@ -19,7 +19,7 @@ The email service follows the hexagonal layout of the platform. This version has
 
 ## Provider independence
 
-The email domain does not depend on a mail provider. The provider is an adapter behind the ports, and the option `EMAIL_PROVIDER` selects it. Today the providers are SMTP (`smtp`) and AWS SES (`ses`, in a later issue). A later provider gets a new adapter and a new config value. It needs no change in the domain, the ports, or the application layer.
+The email domain does not depend on a mail provider. The provider is an adapter behind the ports, and the option `EMAIL_PROVIDER` selects it. Today the providers are SMTP (`smtp`) and AWS SES (`ses`). A later provider gets a new adapter and a new config value. It needs no change in the domain, the ports, or the application layer.
 
 The rule:
 
@@ -49,7 +49,30 @@ The store ports take domain values only. `messages.Store.WriteResult` writes a `
 
 ### The contract test suite
 
-`sendertest.Run(t, Harness)` runs 13 cases against a provider or an emulator. Each adapter calls it in its tests. The in-memory adapter and the SMTP adapter pass it.
+`sendertest.Run(t, Harness)` runs 13 cases against a provider or an emulator. Each adapter calls it in its tests. The in-memory adapter, the SMTP adapter, and the SES adapter pass it.
+
+### The port of the delivery notifications
+
+A provider that reports the delivery of a message sends a notification to the service. The port `internal/ports/providernotices` is provider-neutral:
+
+- `Decoder.Decode(ctx, Raw) (Notification, error)`. `Raw` has all request headers, the body, and the receive time. `Notification` has a list of `domain.DeliveryEvent`. The decoder checks that the request is authentic and decodes it. Only the adapter selects and reads the provider headers.
+- `ErrRefused` means that the request is not authentic. `ErrMalformed` means that the request is authentic but the service cannot read it. Each error has a fixed reason code for the logs and no provider text.
+- `PayloadDecoder.DecodePayload` decodes the payload that an authentic envelope carries. This lets one adapter check a signed transport and another adapter decode the content. An adapter cannot import another adapter, so the composition root joins them.
+- `Registry` finds the decoder of a provider key. A provider with no notifications has no decoder.
+
+`domain.DeliveryEvent` has the provider reference, the kind (`delivered`, `bounced`, or `complained`), the bounce type, the recipient addresses, the time, and a notification ID. The adapter takes the notification ID from the authenticated part of the message, so a repeated notification is a replay check only if the ID is authentic. The event has no subject, no header, and no diagnostic text of the provider.
+
+`noticestest.Run(t, Harness)` is the contract test suite of the port. It runs the cases N1 to N10: the 3 kinds, a message with a changed byte, a body that is not JSON, a kind that the service does not use, the same notification 2 times, the types of the event, and a changed ID outside the authenticated part. Each decoder calls it.
+
+The adapters for SES are `internal/adapters/sns` (the envelope, the signature, and the subscription confirmation) and `internal/adapters/sesnotify` (the SES JSON in the 2 forms). `sns` imports the standard library and the port only. `sesnotify` imports the standard library, the domain, and the port only. The map entry `ses` in `internal/services/providers.go` points to `internal/services/providers_ses.go`. That file makes the sender and the joined decoder, and it is the only file of the composition root that imports these adapters. The service registers a decoder only for the selected provider.
+
+The command `RecordProviderNotification` in the application layer calls the decoder of the provider key. In one transaction it records the notification ID, finds the message by the provider reference, and applies each event with the state rules of the domain: `delivered` does not replace `bounced` or `complained`, and `bounced` does not replace `complained`. It writes one event for each notification that changes a recipient, the suppression of a permanent bounce or of a complaint, and the audit entries. The handler, the command, and the domain have no provider name, no provider header name, and no provider check.
+
+The R13 item (inbound email) adds a field for inbound messages to `Notification` and a new domain type. It does not change the existing domain types.
+
+### Swap the provider
+
+`EMAIL_PROVIDER` selects the provider. The core allow lists of `internal/archtest/allowed.go` and the depguard allow lists have no module of a provider, and the import test shows that no layer of the core imports an AWS package. A new provider with notifications needs an adapter, a config section, and a map entry. It needs no change in the domain, the ports, the application layer, or the handlers. The test options of the adapters (`sns.WithTestTrust` and `ses.WithEmulatorMessageID`) are for test code only. The import test (`internal/archtest`) fails for a caller in other code.
 
 ### The provider map
 
@@ -60,12 +83,12 @@ The store ports take domain values only. `messages.Store.WriteResult` writes a `
 1. Add the adapter in `internal/adapters/<provider>/`. It implements `mailsender.Sender` and maps each provider error and reply to the domain types. No text of a reply leaves the adapter.
 2. Call `sendertest.Run` in its tests with a harness for an emulator or a test server.
 3. Add the prefix of the provider SDK to `internal/archtest/forbidden.go`, and to the deny list of each of the 4 layer rules in `.golangci.yml`.
-4. Add a config section `EMAIL_<PROVIDER>__*` and an entry in the map in `internal/services/providers.go`.
-5. If the provider sends delivery notifications, add a decoder for the port of the delivery notifications (a later issue).
+4. Add a config section `EMAIL_<PROVIDER>__*`, a file `internal/services/providers_<provider>.go`, and an entry in the map in `internal/services/providers.go`. Do not change `services.go`.
+5. If the provider sends delivery notifications, add a decoder for the port `providernotices`, call `noticestest.Run` in its tests, and return the decoder from the map entry.
 
 ### Add a module to the allow list
 
-A person adds a module to `internal/archtest/allowed.go` and to the rule `app` of `.golangci.yml` only if the module is not a provider SDK and not a mail library. The reviewer of the change checks this. A new module for the handlers goes in the `Handlers` list and in the rule `handlers`. The app layer and the handlers have the list `Transitive`. It has the exact modules that `go list -deps ./internal/app/...` shows. The handlers add `github.com/apapsch/go-jsonmerge`. The domain and the ports have no module and no `Transitive` list, so a `golang.org/x` import there fails the `go list` test and depguard.
+A person adds a module to `internal/archtest/allowed.go` and to the rule `app` of `.golangci.yml` only if the module is not a provider SDK and not a mail library. The reviewer of the change checks this. A new route in the handlers adds no module to the lists, unless the module is no provider SDK and no mail library. A new module for the handlers goes in the `Handlers` list and in the rule `handlers`. The app layer and the handlers have the list `Transitive`. It has the exact modules that `go list -deps ./internal/app/...` shows. The handlers add `github.com/apapsch/go-jsonmerge`. The domain and the ports have no module and no `Transitive` list, so a `golang.org/x` import there fails the `go list` test and depguard.
 
 ## Startup order
 

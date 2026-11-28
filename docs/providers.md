@@ -5,8 +5,9 @@ A provider sends the email. The service has one port for it, `mailsender.Sender`
 | Value | Adapter | Delivery notifications |
 | ----- | ------- | ---------------------- |
 | `smtp` | `internal/adapters/smtp` | No |
+| `ses` | `internal/adapters/ses`, with `internal/adapters/sns` and `internal/adapters/sesnotify` for the notifications | Yes |
 
-The value `ses` comes with the SES adapter in a later issue. A value that is not in this table stops the start. The error names `EMAIL_PROVIDER` and lists the permitted values.
+A value that is not in this table stops the start. The error names `EMAIL_PROVIDER` and lists the permitted values. To swap the provider, change `EMAIL_PROVIDER` and the config section of the new provider. No code changes.
 
 ## The port
 
@@ -35,15 +36,15 @@ The service sets `Message-ID` to `<message-id@from-domain>` with the UUID of the
 
 ## The contract test suite
 
-The package `internal/ports/mailsender/sendertest` has `Run(t, Harness)`. Each adapter calls it in its tests with a harness for the provider or for an emulator. The cases C1 to C13 check the content of the message, the envelope, the result, the errors, and the limits. A case that needs an optional function of the harness is skipped when the harness has no such function. The harness of the SMTP tests with Mailpit has no `DeferAddress`, because Mailpit cannot give a 4xx reply for one recipient. The run with the test server of the process (`smtptest`) gives all functions and skips no case. The in-memory adapter also passes the suite.
+The package `internal/ports/mailsender/sendertest` has `Run(t, Harness)`. Each adapter calls it in its tests with a harness for the provider or for an emulator. The cases C1 to C13 check the content of the message, the envelope, the result, the errors, and the limits. A case that needs an optional function of the harness is skipped when the harness has no such function. A harness can also give a skip reason for a case with `SkipReason`. The harness of the SES tests skips C9 and C13 with the reason that SES gives no rejection for each recipient at send. The harness of the SMTP tests with Mailpit has no `DeferAddress`, because Mailpit cannot give a 4xx reply for one recipient. The run with the test server of the process (`smtptest`) gives all functions and skips no case. The in-memory adapter also passes the suite.
 
 ## Add a provider
 
 1. Add `internal/adapters/<provider>/`. It implements `mailsender.Sender` and maps each provider error and reply to the domain types. No text of a reply leaves the adapter.
 2. Call `sendertest.Run` in its tests with a harness for an emulator or a test server.
 3. Add the SDK prefix to `internal/archtest/forbidden.go` and to the deny lists of `.golangci.yml`. The depguard rule `adapter-<provider>` is there for the adapters of this repository.
-4. Add a config section `EMAIL_<PROVIDER>__*` and an entry in the map `providers` of `internal/services/providers.go`.
-5. If the provider sends delivery notifications, add a decoder for the port of the delivery notifications (a later issue).
+4. Add a config section `EMAIL_<PROVIDER>__*`. Add a file `internal/services/providers_<provider>.go` with the config checks and the `build` function, and an entry in the map `providers` of `internal/services/providers.go`. Do not change `services.go`. A test gives options to the provider with `services.WithProviderOptions`, and the provider file defines the type of the options.
+5. If the provider sends delivery notifications, add a decoder for the port `providernotices` and call `noticestest.Run` in its tests. Return the decoder from the `build` function of the map entry. See [Architecture](architecture.md).
 
 ## SMTP
 
@@ -91,4 +92,88 @@ A reply often has the address of the recipient, for example `550 5.1.1 <a@exampl
 
 ### No delivery notification
 
-An SMTP server reports only that it accepted the message. A message stays `sent` after a send. The SES adapter gives the other states in a later issue.
+An SMTP server reports only that it accepted the message. The recipients stay `sent` after a send. The SMTP provider has no decoder, so the route of the notifications gives 403 for it.
+
+## SES
+
+The SES adapter uses the SES API v2 operation `SendEmail` with raw content. The raw content is the same RFC 5322 message that the SMTP adapter sends. A bcc recipient is in the envelope and not in the headers.
+
+| Variable | Default | Rule |
+| -------- | ------- | ---- |
+| `EMAIL_SES__REGION` | none | Required |
+| `EMAIL_SES__CONFIGURATION_SET` | empty | Optional. Event publishing needs it |
+| `EMAIL_SES__ACCESS_KEY_ID` | empty | An empty value uses the default AWS chain: environment, container role, or instance role. A role is the best practice, and it has no secret |
+| `EMAIL_SES__SECRET_ACCESS_KEY_SECRET` | `ses/secret-access-key` | The name of the secret with the secret access key. The service reads it only if `ACCESS_KEY_ID` is set |
+| `EMAIL_SES__ENDPOINT` | empty | For an emulator. It must be `https` unless `ALLOW_INSECURE=true` |
+| `EMAIL_SES__ALLOW_INSECURE` | `false` | Permits an `http` endpoint |
+| `EMAIL_SES__TIMEOUT` | `30s` | 1 s to 120 s. The limit of one send |
+| `EMAIL_SES__MAX_MESSAGE_BYTES` | `10485760` | 4 MiB to 28 MiB |
+| `EMAIL_SES__SNS__TOPIC_ARNS` | none | Required. 1 to 10 topic ARNs, separated by commas |
+| `EMAIL_SES__SNS__MAX_AGE` | `1h` | 5 minutes to 24 hours. It must be less than the retention period of the notification IDs |
+
+The limit of 28 MiB (29360128 bytes) is below the SES limit of 40000000 bytes after the base64 encoding. A message that is larger than the limit gives a `permanent` failure. SES accepts 50 recipients for each message. The SDK does not retry. The worker of the service retries.
+
+The `Message-ID` header that SES sends is `<MessageId@email.amazonses.com>` for the region `us-east-1` and `<MessageId@<region>.amazonses.com>` for the other regions. The adapter gives this value in the send result, and the service keeps it in `message_id_header`.
+
+### The map of the errors
+
+| SES error | Result |
+| --------- | ------ |
+| `AccountSuspendedException`, `SendingPausedException`, `MailFromDomainNotVerifiedException`, `NotFoundException` (configuration set), and the authentication errors (`AccessDeniedException`, `UnrecognizedClientException`, `InvalidClientTokenId`, `InvalidSignatureException`, `SignatureDoesNotMatch`, `ExpiredTokenException`, no credentials) | `provider_unavailable`. An administrator can fix the account or the configuration, so the message stays in the queue and does not fail after one attempt |
+| `TooManyRequestsException`, `LimitExceededException`, a throttle error | `transient` with the reason `throttled` |
+| An HTTP 5xx status, a timeout, a network error | `transient` with the reason `provider_error`, `timeout`, or `connection_failed` |
+| `MessageRejected`, `BadRequestException` | `permanent` |
+| An error code that the adapter does not know | `transient` with the reason `unknown_error`. The retry limit of the worker ends the retries |
+
+SES gives no rejection for each recipient at the send, so the result of a send has no rejected recipient. A bounce comes later in a notification.
+
+### No text of an SDK error
+
+An SES error text can have an address, for example the `MessageRejected` text for an identity that is not verified. The adapter keeps only the error code and the HTTP status. The text of a `SendError` has the kind and a fixed reason code.
+
+### Set up the notifications
+
+1. Make an SNS topic. Set the attribute `SignatureVersion` to `2`. The service refuses a message with version 1, because it uses SHA1.
+2. Give the SES identity or the configuration set the topic for the delivery, bounce, and complaint notifications. Use one form: the identity notifications or the event publishing with a configuration set. Do not use both. If both are on, SES sends each event two times. The service ignores the second event, but it costs requests.
+3. Subscribe the HTTPS endpoint `https://<public host>/v1/provider-notifications/ses` to the topic. The service confirms the subscription after it checks the signature of the confirmation message.
+4. Set the topic ARN in `EMAIL_SES__SNS__TOPIC_ARNS`. A message of another topic is refused with 403.
+5. Set an SNS delivery retry policy for the HTTPS subscription. A flood of refused requests from one source can use the limit of that source for a short time, and the retry policy gives time to recover.
+6. Open the endpoint on a reverse proxy that has a public certificate. SNS must connect with HTTPS. If a reverse proxy runs in front of the service, set `EMAIL_HTTP__TRUSTED_PROXIES`, so that the limit of refused requests uses the address of the client and not the address of the proxy.
+7. Limit who can publish to the topic. SNS signs each message that a publisher sends, so the signature does not prove that SES made the message. A principal that can publish to the topic can forge a complaint and suppress a recipient. Set a topic policy that allows `sns:Publish` only for the SES service principal, with the account and the identity as conditions. Replace the placeholders:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "AllowSESPublish",
+         "Effect": "Allow",
+         "Principal": { "Service": "ses.amazonaws.com" },
+         "Action": "sns:Publish",
+         "Resource": "arn:aws:sns:<region>:<account>:<topic>",
+         "Condition": {
+           "StringEquals": { "aws:SourceAccount": "<account>" },
+           "StringLike": { "aws:SourceArn": "arn:aws:ses:<region>:<account>:*" }
+         }
+       }
+     ]
+   }
+   ```
+
+   Give no other principal `sns:Publish` on the topic.
+
+The IAM actions that the service needs are `ses:SendEmail` and `ses:SendRawEmail` on the ARN of the sender identity and on the ARN of the configuration set. The service needs no SNS permission.
+
+### What the service checks in a notification
+
+In this order: the body is a JSON object of 512 KiB or less, the type is `Notification`, `SubscriptionConfirmation`, or `UnsubscribeConfirmation`, the signature version is `2`, the topic is in the list, the timestamp is not older than `EMAIL_SES__SNS__MAX_AGE` and not more than 5 minutes in the future, the certificate URL is `https` on a host `sns.<region>.amazonaws.com` with the region of the topic and a file name `SimpleNotificationService-<hex>.pem`, the certificate chains to the roots of the system, and the signature is valid. The service makes no network request for a message that fails one of the first 6 checks. The certificate download has a timeout of 5 seconds, a size limit of 16 KiB, and no redirect. A network failure or a status 5xx of the download gives 503, so SNS sends the message again. A certificate that is not valid gives 403. A cache keeps at most 32 certificates for 24 hours.
+
+For a subscription confirmation, the service sends one `GET` to the `SubscribeURL` after all checks. The URL must have the same host rules, the path `/`, the action `ConfirmSubscription`, and the signed topic ARN. The `GET` has no redirect and a timeout of 5 seconds.
+
+### Test the SES adapter with a real account
+
+The tests use the MiniStack emulator. They do not use the real AWS service, and the emulator does not sign SNS messages. Do this check by hand once for each new account or region:
+
+1. Send a message with the API to the SES mailbox simulator addresses `success@simulator.amazonses.com`, `bounce@simulator.amazonses.com`, and `complaint@simulator.amazonses.com`.
+2. Read the `Message-ID` header of a received message. It must equal `message_id_header` of the message.
+3. Check that the recipient statuses change to `delivered`, `bounced`, and `complained`, and that the bounce and the complaint make a suppression.

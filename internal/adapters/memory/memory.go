@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/techorionai/constellation-email/internal/domain"
+	"github.com/techorionai/constellation-email/internal/ports/deliveries"
 	"github.com/techorionai/constellation-email/internal/ports/idempotency"
 	"github.com/techorionai/constellation-email/internal/ports/messages"
 	"github.com/techorionai/constellation-email/internal/ports/sendqueue"
@@ -368,3 +369,104 @@ func (s *Idempotency) Insert(_ context.Context, k idempotency.Key, hash []byte, 
 
 // Unavailable is always false.
 func (s *Idempotency) Unavailable(error) bool { return false }
+
+// Deliveries is an in-memory store of the delivery notifications. It keeps the
+// messages of a Messages store and reads their recipients.
+type Deliveries struct {
+	mu       sync.Mutex
+	msgs     *Messages
+	seen     map[string]bool
+	supp     map[string]domain.Suppression
+	failNext error
+}
+
+var _ deliveries.Store = (*Deliveries)(nil)
+
+// NewDeliveries makes a store that works on the messages of msgs.
+func NewDeliveries(msgs *Messages) *Deliveries {
+	return &Deliveries{msgs: msgs, seen: map[string]bool{}, supp: map[string]domain.Suppression{}}
+}
+
+// FailNext makes the next Record call return err.
+func (d *Deliveries) FailNext(err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.failNext = err
+}
+
+// SeedSuppression adds a suppression for an address.
+func (d *Deliveries) SeedSuppression(address string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.supp[domain.AddressKey(address)] = domain.Suppression{ID: "seed", Address: address, Reason: domain.ReasonManual}
+}
+
+// Suppressions returns the suppressions that the store has.
+func (d *Deliveries) Suppressions() []domain.Suppression {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]domain.Suppression, 0, len(d.supp))
+	for _, s := range d.supp {
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Address < out[j].Address })
+	return out
+}
+
+// Record keeps the ID.
+func (d *Deliveries) Record(_ context.Context, provider, id string, _ time.Time) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failNext != nil {
+		err := d.failNext
+		d.failNext = nil
+		return false, err
+	}
+	k := provider + "\x00" + id
+	if d.seen[k] {
+		return false, nil
+	}
+	d.seen[k] = true
+	return true, nil
+}
+
+// LockMessage returns a copy of the message with the reference.
+func (d *Deliveries) LockMessage(_ context.Context, ref domain.ProviderRef) (domain.Message, error) {
+	d.msgs.mu.Lock()
+	defer d.msgs.mu.Unlock()
+	for _, m := range d.msgs.byID {
+		if m.Ref == ref {
+			return clone(m), nil
+		}
+	}
+	return domain.Message{}, deliveries.ErrNotFound
+}
+
+// WriteRecipients stores the recipients of the message.
+func (d *Deliveries) WriteRecipients(_ context.Context, m domain.Message) error {
+	d.msgs.mu.Lock()
+	defer d.msgs.mu.Unlock()
+	cur, ok := d.msgs.byID[m.ID]
+	if !ok {
+		return deliveries.ErrNotFound
+	}
+	cur.Recipients = append([]domain.Recipient(nil), m.Recipients...)
+	cur.UpdatedAt = m.UpdatedAt
+	d.msgs.byID[m.ID] = cur
+	return nil
+}
+
+// AddSuppression adds the suppression if the address has none.
+func (d *Deliveries) AddSuppression(_ context.Context, s domain.Suppression) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	k := domain.AddressKey(s.Address)
+	if _, ok := d.supp[k]; ok {
+		return false, nil
+	}
+	d.supp[k] = s
+	return true, nil
+}
+
+// Unavailable is always false.
+func (d *Deliveries) Unavailable(error) bool { return false }

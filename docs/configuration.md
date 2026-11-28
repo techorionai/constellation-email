@@ -19,8 +19,10 @@ The service reads environment variables with the prefix `EMAIL_`. A double under
 | `EMAIL_RETENTION__{OUTBOX,EVENT_STREAM,AUDIT_OUTBOX,AUDIT_STREAM}__*` | `72h`, `72h`, `168h`, `168h` | `retention.Config` |
 | `EMAIL_RETENTION__MESSAGES__*` | `24h` | `retention.Config`. The period counts from the send time of a message |
 | `EMAIL_RETENTION__IDEMPOTENCY_KEYS__*` | `24h` | `retention.Config` |
-| `EMAIL_PROVIDER` | none | Required. `smtp` in this version |
+| `EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__*` | `72h` | `retention.Config`. The IDs of the provider notifications. With the provider `ses`, the period must be more than `EMAIL_SES__SNS__MAX_AGE` |
+| `EMAIL_PROVIDER` | none | Required. `smtp` or `ses` |
 | `EMAIL_SMTP__*` | | The SMTP provider. Read only if the provider is `smtp`. See [Providers](providers.md) |
+| `EMAIL_SES__*` | | The SES provider. Read only if the provider is `ses`. `EMAIL_SES__REGION` and `EMAIL_SES__SNS__TOPIC_ARNS` are required. See [Providers](providers.md) |
 | `EMAIL_SECRETS__MASTER_KEY_FILE`, `EMAIL_SECRETS__MASTER_KEY_ID`, `EMAIL_SECRETS__PREVIOUS_KEYS_FILE` | none | `secrets.Config`. The key and the key ID are required. See [Operations](operations.md) |
 | `EMAIL_WORKER__CONCURRENCY` | `4` | 1 to 64 |
 | `EMAIL_WORKER__POLL_INTERVAL` | `1s` | 10 ms to 1 minute |
@@ -34,7 +36,8 @@ The service reads environment variables with the prefix `EMAIL_`. A double under
 The start fails before any connection if one of these checks fails. Each error names the variable.
 
 - `EMAIL_PROVIDER` is not a key of the provider map. The error lists the permitted values.
-- A value of the provider section is not valid, for example a missing `EMAIL_SMTP__HOST`, or `EMAIL_SMTP__TLS=none` with no `EMAIL_SMTP__ALLOW_INSECURE=true`.
+- A value of the provider section is not valid, for example a missing `EMAIL_SMTP__HOST`, `EMAIL_SMTP__TLS=none` with no `EMAIL_SMTP__ALLOW_INSECURE=true`, a missing `EMAIL_SES__REGION`, a missing `EMAIL_SES__SNS__TOPIC_ARNS`, or an `http` value of `EMAIL_SES__ENDPOINT` with no `EMAIL_SES__ALLOW_INSECURE=true`.
+- With the provider `ses`, `EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__PERIOD` is not more than `EMAIL_SES__SNS__MAX_AGE` plus 5 minutes (the future clock skew) plus `EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__INTERVAL` (the purge interval, 1 hour by default). A replay that is older than the maximum age fails the age check, so the table of the IDs must keep each ID for longer than that time.
 - `EMAIL_WORKER__LEASE` is not more than the time limit of the provider plus 30 seconds.
 - `EMAIL_WORKER__MAX_AGE` is not less than the retention period of the messages.
 - `EMAIL_DATABASE__MAX_CONNS` is less than 10 plus the number of workers.

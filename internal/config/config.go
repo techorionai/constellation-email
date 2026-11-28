@@ -58,6 +58,9 @@ const (
 	// DefaultMessageRetentionPeriod is the default period of the messages and of
 	// the idempotency keys (VISION section 15).
 	DefaultMessageRetentionPeriod = 24 * time.Hour
+	// DefaultProviderNotificationRetentionPeriod is the default period of the
+	// IDs of the provider notifications (decision D10).
+	DefaultProviderNotificationRetentionPeriod = 72 * time.Hour
 )
 
 // HTTP is the config of the public listener.
@@ -86,6 +89,9 @@ type Retention struct {
 	AuditStream     retention.Config `envPrefix:"AUDIT_STREAM__"`
 	Messages        retention.Config `envPrefix:"MESSAGES__"`
 	IdempotencyKeys retention.Config `envPrefix:"IDEMPOTENCY_KEYS__"`
+	// ProviderNotifications is the job that deletes the IDs of the provider
+	// notifications.
+	ProviderNotifications retention.Config `envPrefix:"PROVIDER_NOTIFICATIONS__"`
 }
 
 // Audit is the config of the audit entries.
@@ -178,6 +184,7 @@ type Config struct {
 	Retention Retention         `envPrefix:"RETENTION__"`
 	Provider  string            `env:"PROVIDER,required"`
 	SMTP      SMTP              `envPrefix:"SMTP__"`
+	SES       SES               `envPrefix:"SES__"`
 	Secrets   secrets.Config    `envPrefix:"SECRETS__"`
 	Worker    Worker            `envPrefix:"WORKER__"`
 }
@@ -225,6 +232,7 @@ func (c Config) Validate() error {
 		{"AUDIT_STREAM", c.Retention.AuditStream},
 		{"MESSAGES", c.Retention.Messages},
 		{"IDEMPOTENCY_KEYS", c.Retention.IdempotencyKeys},
+		{"PROVIDER_NOTIFICATIONS", c.Retention.ProviderNotifications},
 	} {
 		if err := j.cfg.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("%sRETENTION__%s__*: %w", Prefix, j.name, err))
@@ -249,6 +257,43 @@ type SMTP struct {
 	CAFile          string        `env:"CA_FILE"`
 	Timeout         time.Duration `env:"TIMEOUT" envDefault:"30s"`
 	MaxMessageBytes int           `env:"MAX_MESSAGE_BYTES" envDefault:"10485760"`
+}
+
+// SES is the config of the AWS SES provider. The service reads it only when
+// EMAIL_PROVIDER is ses.
+type SES struct {
+	Region string `env:"REGION"`
+	// ConfigurationSet is optional. Event publishing needs it.
+	ConfigurationSet string `env:"CONFIGURATION_SET"`
+	// AccessKeyID is empty to use the default AWS chain (environment, container
+	// role, instance role). Else SecretAccessKeySecret is the name of the secret
+	// with the secret access key.
+	AccessKeyID           string `env:"ACCESS_KEY_ID"`
+	SecretAccessKeySecret string `env:"SECRET_ACCESS_KEY_SECRET" envDefault:"ses/secret-access-key"`
+	// Endpoint is for emulators. It must be https unless AllowInsecure is true.
+	Endpoint        string        `env:"ENDPOINT"`
+	AllowInsecure   bool          `env:"ALLOW_INSECURE" envDefault:"false"`
+	Timeout         time.Duration `env:"TIMEOUT" envDefault:"30s"`
+	MaxMessageBytes int           `env:"MAX_MESSAGE_BYTES" envDefault:"10485760"`
+	SNS             SESSNS        `envPrefix:"SNS__"`
+}
+
+// SESSNS is the config of the SNS topic of the SES notifications.
+type SESSNS struct {
+	// TopicARNs is a comma list of the topics that the service accepts.
+	TopicARNs []string `env:"TOPIC_ARNS" envSeparator:","`
+	// MaxAge is the largest age of a notification. It must be less than the
+	// retention period of the notification IDs.
+	MaxAge time.Duration `env:"MAX_AGE" envDefault:"1h"`
+}
+
+// ProviderNotificationRetentionPeriod returns the period of the retention job of
+// the IDs of the provider notifications.
+func (c Config) ProviderNotificationRetentionPeriod() time.Duration {
+	if p := c.Retention.ProviderNotifications.Period; p > 0 {
+		return p
+	}
+	return DefaultProviderNotificationRetentionPeriod
 }
 
 // WorkerRetry is the retry rule of the send worker.

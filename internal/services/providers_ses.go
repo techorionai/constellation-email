@@ -1,0 +1,119 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/techorionai/constellation-platform-go/retention"
+	"github.com/techorionai/constellation-platform-go/secrets"
+
+	sesadapter "github.com/techorionai/constellation-email/internal/adapters/ses"
+	"github.com/techorionai/constellation-email/internal/adapters/sesnotify"
+	snsadapter "github.com/techorionai/constellation-email/internal/adapters/sns"
+	"github.com/techorionai/constellation-email/internal/config"
+)
+
+// This file is the SES provider. It is the only file of the composition root that
+// imports the SES, SNS, and SES notification adapters. The only link from the
+// other files is the entry of the map providers (decision D6).
+
+// sesTestOptions are the options that tests give to the SES provider with
+// WithProviderOptions("ses", ...).
+type sesTestOptions struct {
+	ses []sesadapter.Option
+	sns []snsadapter.Option
+}
+
+// SESTestOptions groups the test options of the SES sender and of the SNS
+// decoder for WithProviderOptions("ses", ...). Tests use it. Production code does
+// not.
+func SESTestOptions(sesOpts []sesadapter.Option, snsOpts []snsadapter.Option) any {
+	return sesTestOptions{ses: sesOpts, sns: snsOpts}
+}
+
+func sesConfig(cfg config.Config) sesadapter.Config {
+	s := cfg.SES
+	return sesadapter.Config{
+		Region: s.Region, ConfigurationSet: s.ConfigurationSet, AccessKeyID: s.AccessKeyID, Endpoint: s.Endpoint,
+		AllowInsecure: s.AllowInsecure, Timeout: s.Timeout, MaxMessageBytes: s.MaxMessageBytes,
+	}
+}
+
+func snsConfig(cfg config.Config) snsadapter.Config {
+	return snsadapter.Config{TopicARNs: cfg.SES.SNS.TopicARNs, MaxAge: cfg.SES.SNS.MaxAge}
+}
+
+func sesProblems(cfg config.Config) []error {
+	var errs []error
+	for _, p := range sesConfig(cfg).Problems() {
+		errs = append(errs, fmt.Errorf("%sSES__%s: %s", config.Prefix, p.Field, p.Rule))
+	}
+	if cfg.SES.AccessKeyID != "" && cfg.SES.SecretAccessKeySecret == "" {
+		errs = append(errs, fmt.Errorf("%sSES__SECRET_ACCESS_KEY_SECRET: is required when an access key ID is set", config.Prefix))
+	}
+	for _, p := range snsConfig(cfg).Problems() {
+		field, rule, _ := strings.Cut(p, ": ")
+		errs = append(errs, fmt.Errorf("%sSES__SNS__%s: %s", config.Prefix, field, rule))
+	}
+	// A signed notification passes the age check until MaxAge plus the future skew
+	// has passed. The purge runs on an interval, so it can delete an ID up to one
+	// interval after the end of its period. The table of the IDs must keep each ID
+	// for longer than all of that. If not, a replay of a signed message passes after
+	// the purge (decision D10, finding R4).
+	if cfg.SES.SNS.MaxAge > 0 {
+		interval := cfg.Retention.ProviderNotifications.Interval
+		if interval <= 0 {
+			interval = retention.DefaultInterval
+		}
+		need := cfg.SES.SNS.MaxAge + snsadapter.MaxFutureSkew + interval
+		if cfg.ProviderNotificationRetentionPeriod() <= need {
+			errs = append(errs, fmt.Errorf("%sRETENTION__PROVIDER_NOTIFICATIONS__PERIOD: must be more than %sSES__SNS__MAX_AGE (%s) plus %s for the clock skew plus the purge interval (%s)",
+				config.Prefix, config.Prefix, cfg.SES.SNS.MaxAge, snsadapter.MaxFutureSkew, interval))
+		}
+	}
+	return errs
+}
+
+func sesTimeout(cfg config.Config) time.Duration {
+	if cfg.SES.Timeout == 0 {
+		return sesadapter.DefaultTimeout
+	}
+	return cfg.SES.Timeout
+}
+
+func buildSES(ctx context.Context, cfg config.Config, sec *secrets.Service, o options) (built, error) {
+	c := sesConfig(cfg)
+	if c.AccessKeyID != "" {
+		key, err := sec.Get(ctx, cfg.SES.SecretAccessKeySecret)
+		switch {
+		case errors.Is(err, secrets.ErrNotFound):
+			return built{}, fmt.Errorf("the secret %q does not exist: run the command \"email secrets put %s\" with the secret access key on the standard input",
+				cfg.SES.SecretAccessKeySecret, cfg.SES.SecretAccessKeySecret)
+		case err != nil:
+			return built{}, fmt.Errorf("read the secret %q: %w", cfg.SES.SecretAccessKeySecret, err)
+		}
+		c.SecretAccessKey = string(key)
+	}
+	var sesOpts []sesadapter.Option
+	var snsOpts []snsadapter.Option
+	for _, v := range o.providerOpts["ses"] {
+		if t, ok := v.(sesTestOptions); ok {
+			sesOpts = append(sesOpts, t.ses...)
+			snsOpts = append(snsOpts, t.sns...)
+		}
+	}
+	sender, err := sesadapter.New(ctx, c, sesOpts...)
+	if err != nil {
+		return built{}, err
+	}
+	// The SNS adapter checks the envelope. The SES notification adapter decodes
+	// the payload. The composition root joins them.
+	decoder, err := snsadapter.New(snsConfig(cfg), sesnotify.New(), append([]snsadapter.Option{snsadapter.WithLogger(o.log)}, snsOpts...)...)
+	if err != nil {
+		return built{}, err
+	}
+	return built{sender: sender, decoder: decoder}, nil
+}

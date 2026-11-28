@@ -1,6 +1,6 @@
 # Retention
 
-The service runs 6 retention jobs. Each job has a period and an interval. The default values are in the table. The variables are `EMAIL_RETENTION__<JOB>__*` (see [Configuration](configuration.md)).
+The service runs 7 retention jobs. Each job has a period and an interval. The default values are in the table. The variables are `EMAIL_RETENTION__<JOB>__*` (see [Configuration](configuration.md)).
 
 | Job | What it deletes | Default period |
 | --- | --------------- | -------------- |
@@ -10,6 +10,9 @@ The service runs 6 retention jobs. Each job has a period and an interval. The de
 | `AUDIT_STREAM` | The old entries of the audit stream | 168 hours |
 | `MESSAGES` | Each message and its recipients, and its entry in the queue. The period counts from the send time. A message in the state `queued` or `sending` is not deleted | 24 hours |
 | `IDEMPOTENCY_KEYS` | The idempotency keys | 24 hours |
+| `PROVIDER_NOTIFICATIONS` | The IDs of the provider notifications. The service ignores a second notification with the same ID, as long as the ID is in the table | 72 hours |
+
+With the provider `ses`, the period of `PROVIDER_NOTIFICATIONS` must be more than `EMAIL_SES__SNS__MAX_AGE` (default 1 hour). The service refuses a notification that is older than the maximum age, so it can forget an ID after that age. The start fails if the period is not longer.
 
 The templates, the sender rules, and the suppressions are not deleted automatically. A person with the right permission deletes them with the API.
 

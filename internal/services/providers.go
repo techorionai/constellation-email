@@ -14,6 +14,7 @@ import (
 	"github.com/techorionai/constellation-email/internal/config"
 	"github.com/techorionai/constellation-email/internal/domain"
 	"github.com/techorionai/constellation-email/internal/ports/mailsender"
+	"github.com/techorionai/constellation-email/internal/ports/providernotices"
 )
 
 // Minimum limits of a provider (decision D27). The contract permits 50
@@ -33,14 +34,22 @@ type provider struct {
 	// timeout is the time limit of one call of the provider. The lease of the
 	// queue must be longer.
 	timeout func(cfg config.Config) time.Duration
-	// build makes the sender. It can read secrets.
-	build func(ctx context.Context, cfg config.Config, sec *secrets.Service) (mailsender.Sender, error)
+	// build makes the sender and the decoder of the delivery notifications. It can
+	// read secrets. The decoder is nil for a provider with no notifications.
+	build func(ctx context.Context, cfg config.Config, sec *secrets.Service, o options) (built, error)
 }
 
-// providers maps the value of EMAIL_PROVIDER to the provider. The adapter of the
-// SES provider comes in a later issue.
+// built is the result of the build of a provider.
+type built struct {
+	sender  mailsender.Sender
+	decoder providernotices.Decoder
+}
+
+// providers maps the value of EMAIL_PROVIDER to the provider. This map is the
+// only place that selects a provider.
 var providers = map[string]provider{
 	"smtp": {problems: smtpProblems, timeout: smtpTimeout, build: buildSMTP},
+	"ses":  {problems: sesProblems, timeout: sesTimeout, build: buildSES},
 }
 
 // providerNames returns the permitted values of EMAIL_PROVIDER, sorted.
@@ -81,7 +90,12 @@ func smtpTimeout(cfg config.Config) time.Duration {
 	return cfg.SMTP.Timeout
 }
 
-func buildSMTP(ctx context.Context, cfg config.Config, sec *secrets.Service) (mailsender.Sender, error) {
+func buildSMTP(ctx context.Context, cfg config.Config, sec *secrets.Service, _ options) (built, error) {
+	s, err := newSMTP(ctx, cfg, sec)
+	return built{sender: s}, err
+}
+
+func newSMTP(ctx context.Context, cfg config.Config, sec *secrets.Service) (mailsender.Sender, error) {
 	c := smtpConfig(cfg)
 	if c.Username != "" {
 		pw, err := sec.Get(ctx, cfg.SMTP.PasswordSecret)
