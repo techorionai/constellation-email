@@ -110,7 +110,7 @@ func TestU2_DepguardRules(t *testing.T) {
 	}{
 		{
 			"a domain file that imports net/smtp", "internal/domain/d.go",
-			"package domain\n\nimport \"net/smtp\"\n\n// D is a value.\nvar D smtp.Auth\n",
+			"package domain\n\nimport \"net/smtp\"\n\n// D is a constant.\nconst D = 1\n\n// Auth is a value.\nvar Auth smtp.Auth\n",
 		},
 		{
 			"a port that imports the AWS SES SDK", "internal/ports/p/p.go",
