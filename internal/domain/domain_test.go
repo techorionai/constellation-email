@@ -116,10 +116,10 @@ func TestU9_TemplateRender(t *testing.T) {
 		t.Fatalf("render = %+v, %v", out, v)
 	}
 
-	if _, v := domain.RenderTemplate(tpl, map[string]string{}); v == nil || v.Code != domain.CodeTemplateVariablesInvalid || !hasField(v, "/variables/Name") {
+	if _, v := domain.RenderTemplate(tpl, map[string]string{}); v == nil || v.Code != domain.CodeTemplateVariablesInvalid || !hasField(v, "/template/variables/Name") {
 		t.Errorf("a missing required variable: %+v", v)
 	}
-	if _, v := domain.RenderTemplate(tpl, map[string]string{"Name": "Ann", "Other": "x"}); v == nil || v.Code != domain.CodeTemplateVariablesInvalid || !hasField(v, "/variables/Other") {
+	if _, v := domain.RenderTemplate(tpl, map[string]string{"Name": "Ann", "Other": "x"}); v == nil || v.Code != domain.CodeTemplateVariablesInvalid || !hasField(v, "/template/variables/Other") {
 		t.Errorf("an unknown variable: %+v", v)
 	}
 
@@ -355,5 +355,31 @@ func TestSuppression(t *testing.T) {
 	}
 	if !domain.ValidReason("bounce") || domain.ValidReason("x") {
 		t.Error("ValidReason is wrong")
+	}
+}
+
+// R12: the field pointer of an unknown variable escapes "~" and "/" (RFC 6901),
+// cuts a long name, and the message does not repeat the name of the caller.
+func TestR12_UnknownVariablePointerIsEscaped(t *testing.T) {
+	tpl := renderTemplate()
+	long := strings.Repeat("é", 100)
+	vars := map[string]string{"Name": "Ann", "a/b~c": "x", long: "y"}
+	_, v := domain.RenderTemplate(tpl, vars)
+	if v == nil || v.Code != domain.CodeTemplateVariablesInvalid {
+		t.Fatalf("violation = %+v", v)
+	}
+	if !hasField(v, "/template/variables/a~1b~0c") {
+		t.Errorf("the escaped pointer is missing: %+v", v.Fields)
+	}
+	for _, f := range v.Fields {
+		if strings.Contains(f.Field[len("/template/variables/"):], "/") || strings.Contains(f.Message, "a/b") {
+			t.Errorf("an unescaped segment or an echoed name: %+v", f)
+		}
+		if len(f.Field) > len("/template/variables/")+64 {
+			t.Errorf("the pointer is not cut: %d bytes", len(f.Field))
+		}
+		if strings.Contains(f.Message, "é") {
+			t.Errorf("the message has the name: %q", f.Message)
+		}
 	}
 }

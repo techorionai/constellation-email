@@ -20,10 +20,10 @@ linters:
     depguard:
       rules:
         # Provider independence (decisions D1 and D2 of plan 001). The domain,
-        # the ports, and the application layer have an allow list. The handlers
-        # have a deny list. All 4 layers deny the provider SDKs and the mail
-        # protocol libraries of internal/archtest/forbidden.go. The allow lists
-        # of the 3 layers are the lists of internal/archtest/allowed.go. The
+        # the ports, the application layer, and the handlers have an allow list.
+        # All 4 layers also deny the provider SDKs and the mail protocol
+        # libraries of internal/archtest/forbidden.go. The allow lists
+        # of the 4 layers are the lists of internal/archtest/allowed.go. The
         # test in internal/archtest/lists_test.go makes sure that the lists are
         # equal. The test in internal/archtest/imports_test.go also finds an
         # indirect import, which depguard does not see.
@@ -53,6 +53,36 @@ linters:
               desc: The domain must not import a mail protocol library.
             - pkg: github.com/jordan-wright/email
               desc: The domain must not import a mail protocol library.
+            - pkg: github.com/sendgrid/
+              desc: The domain must not import a provider SDK.
+            - pkg: github.com/mailgun/
+              desc: The domain must not import a provider SDK.
+            - pkg: github.com/keighl/postmark
+              desc: The domain must not import a provider SDK.
+            - pkg: github.com/mrz1836/postmark
+              desc: The domain must not import a provider SDK.
+            - pkg: github.com/resend/
+              desc: The domain must not import a provider SDK.
+            - pkg: github.com/resendlabs/
+              desc: The domain must not import a provider SDK.
+            - pkg: gopkg.in/gomail.v2
+              desc: The domain must not import a provider SDK.
+            - pkg: gopkg.in/mail.v2
+              desc: The domain must not import a provider SDK.
+            - pkg: github.com/go-gomail/
+              desc: The domain must not import a provider SDK.
+            - pkg: github.com/go-mail/mail
+              desc: The domain must not import a provider SDK.
+            - pkg: github.com/xhit/go-simple-mail
+              desc: The domain must not import a provider SDK.
+            - pkg: github.com/mailjet/
+              desc: The domain must not import a provider SDK.
+            - pkg: github.com/getbrevo/
+              desc: The domain must not import a provider SDK.
+            - pkg: github.com/mailersend/
+              desc: The domain must not import a provider SDK.
+            - pkg: github.com/sparkpost/
+              desc: The domain must not import a provider SDK.
         # A port imports the standard library, the domain, and the common
         # packages.
         ports:
@@ -76,6 +106,36 @@ linters:
               desc: A port must not import a mail protocol library.
             - pkg: github.com/jordan-wright/email
               desc: A port must not import a mail protocol library.
+            - pkg: github.com/sendgrid/
+              desc: A port must not import a provider SDK.
+            - pkg: github.com/mailgun/
+              desc: A port must not import a provider SDK.
+            - pkg: github.com/keighl/postmark
+              desc: A port must not import a provider SDK.
+            - pkg: github.com/mrz1836/postmark
+              desc: A port must not import a provider SDK.
+            - pkg: github.com/resend/
+              desc: A port must not import a provider SDK.
+            - pkg: github.com/resendlabs/
+              desc: A port must not import a provider SDK.
+            - pkg: gopkg.in/gomail.v2
+              desc: A port must not import a provider SDK.
+            - pkg: gopkg.in/mail.v2
+              desc: A port must not import a provider SDK.
+            - pkg: github.com/go-gomail/
+              desc: A port must not import a provider SDK.
+            - pkg: github.com/go-mail/mail
+              desc: A port must not import a provider SDK.
+            - pkg: github.com/xhit/go-simple-mail
+              desc: A port must not import a provider SDK.
+            - pkg: github.com/mailjet/
+              desc: A port must not import a provider SDK.
+            - pkg: github.com/getbrevo/
+              desc: A port must not import a provider SDK.
+            - pkg: github.com/mailersend/
+              desc: A port must not import a provider SDK.
+            - pkg: github.com/sparkpost/
+              desc: A port must not import a provider SDK.
         # The application layer imports the ports, the domain, platform-go,
         # OpenTelemetry, and the UUID library. It uses no driver and no provider
         # SDK.
@@ -104,11 +164,54 @@ linters:
               desc: The application layer must not import a mail protocol library.
             - pkg: github.com/jordan-wright/email
               desc: The application layer must not import a mail protocol library.
+            - pkg: github.com/sendgrid/
+              desc: The application layer must not import a provider SDK.
+            - pkg: github.com/mailgun/
+              desc: The application layer must not import a provider SDK.
+            - pkg: github.com/keighl/postmark
+              desc: The application layer must not import a provider SDK.
+            - pkg: github.com/mrz1836/postmark
+              desc: The application layer must not import a provider SDK.
+            - pkg: github.com/resend/
+              desc: The application layer must not import a provider SDK.
+            - pkg: github.com/resendlabs/
+              desc: The application layer must not import a provider SDK.
+            - pkg: gopkg.in/gomail.v2
+              desc: The application layer must not import a provider SDK.
+            - pkg: gopkg.in/mail.v2
+              desc: The application layer must not import a provider SDK.
+            - pkg: github.com/go-gomail/
+              desc: The application layer must not import a provider SDK.
+            - pkg: github.com/go-mail/mail
+              desc: The application layer must not import a provider SDK.
+            - pkg: github.com/xhit/go-simple-mail
+              desc: The application layer must not import a provider SDK.
+            - pkg: github.com/mailjet/
+              desc: The application layer must not import a provider SDK.
+            - pkg: github.com/getbrevo/
+              desc: The application layer must not import a provider SDK.
+            - pkg: github.com/mailersend/
+              desc: The application layer must not import a provider SDK.
+            - pkg: github.com/sparkpost/
+              desc: The application layer must not import a provider SDK.
         # A handler is a primary adapter. It calls the application layer only.
         handlers:
+          list-mode: strict
           files:
             - "**/internal/handlers/**"
             - "!$test"
+          allow:
+            - $gostd
+            - github.com/techorionai/constellation-email/internal/domain
+            - github.com/techorionai/constellation-email/internal/common
+            - github.com/techorionai/constellation-email/internal/ports
+            - github.com/techorionai/constellation-email/internal/app
+            - github.com/techorionai/constellation-email/internal/handlers
+            - github.com/techorionai/constellation-platform-go
+            - go.opentelemetry.io/otel
+            - github.com/google/uuid
+            - github.com/oapi-codegen/runtime
+            - gopkg.in/yaml.v3
           deny:
             - pkg: github.com/techorionai/constellation-email/internal/adapters
               desc: A handler must not import an adapter.
@@ -126,6 +229,36 @@ linters:
               desc: A handler must not import a mail protocol library.
             - pkg: github.com/jordan-wright/email
               desc: A handler must not import a mail protocol library.
+            - pkg: github.com/sendgrid/
+              desc: A handler must not import a provider SDK.
+            - pkg: github.com/mailgun/
+              desc: A handler must not import a provider SDK.
+            - pkg: github.com/keighl/postmark
+              desc: A handler must not import a provider SDK.
+            - pkg: github.com/mrz1836/postmark
+              desc: A handler must not import a provider SDK.
+            - pkg: github.com/resend/
+              desc: A handler must not import a provider SDK.
+            - pkg: github.com/resendlabs/
+              desc: A handler must not import a provider SDK.
+            - pkg: gopkg.in/gomail.v2
+              desc: A handler must not import a provider SDK.
+            - pkg: gopkg.in/mail.v2
+              desc: A handler must not import a provider SDK.
+            - pkg: github.com/go-gomail/
+              desc: A handler must not import a provider SDK.
+            - pkg: github.com/go-mail/mail
+              desc: A handler must not import a provider SDK.
+            - pkg: github.com/xhit/go-simple-mail
+              desc: A handler must not import a provider SDK.
+            - pkg: github.com/mailjet/
+              desc: A handler must not import a provider SDK.
+            - pkg: github.com/getbrevo/
+              desc: A handler must not import a provider SDK.
+            - pkg: github.com/mailersend/
+              desc: A handler must not import a provider SDK.
+            - pkg: github.com/sparkpost/
+              desc: A handler must not import a provider SDK.
         # An adapter does not import the application layer, a handler, the
         # composition root, or another adapter. Each adapter has its own rule. The
         # rule of the SES adapter of the next issue is here already. smtp and

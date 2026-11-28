@@ -191,7 +191,8 @@ func LayerRule(dir string, l Layer) Rule {
 	}
 }
 
-// HandlersRule returns the rule of the handlers.
+// HandlersRule returns the rule of the handlers. It has an allow list, as the
+// rules of the 3 other layers.
 func HandlersRule(dir string) Rule {
-	return Rule{Dir: dir, Module: Module, DenyOwn: HandlersDeny, Forbidden: Forbidden}
+	return LayerRule(dir, Handlers)
 }

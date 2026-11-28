@@ -6,7 +6,7 @@ const Module = "github.com/techorionai/constellation-email"
 // Layer is the import rule of one layer that has an allow list. A package of the
 // layer can import only the standard library (except net/smtp), the own
 // packages in Own, and the modules in Modules. The go list check also allows
-// the modules in Transitive of the layer. Only the app layer has such modules.
+// the modules in Transitive of the layer. Only the app layer and the handlers have such modules.
 type Layer struct {
 	Name string
 	// Patterns are the package patterns of the layer.
@@ -64,7 +64,7 @@ var appTransitive = []string{
 	"google.golang.org/protobuf",
 }
 
-// The 3 layers that have an allow list.
+// The 4 layers that have an allow list.
 var (
 	// Domain imports the standard library only, except net/smtp.
 	Domain = Layer{
@@ -93,12 +93,32 @@ var (
 	}
 )
 
+// Handlers imports what the app layer imports, and the generated server code.
+// The handlers are a primary adapter. They call the application layer. The own
+// packages internal/adapters and internal/services are not in the list.
+var Handlers = Layer{
+	Name:     "handlers",
+	Patterns: []string{"./internal/handlers/..."},
+	Own:      []string{"internal/domain", "internal/common", "internal/ports", "internal/app", "internal/handlers"},
+	Modules: []string{
+		"github.com/techorionai/constellation-platform-go",
+		"go.opentelemetry.io/otel",
+		"github.com/google/uuid",
+		"github.com/oapi-codegen/runtime",
+		"gopkg.in/yaml.v3",
+	},
+	Transitive: append(append([]string{}, appTransitive...),
+		// The oapi-codegen runtime imports this module.
+		"github.com/apapsch/go-jsonmerge",
+	),
+}
+
 // Layers are the layers that have an allow list.
-var Layers = []Layer{Domain, Ports, App}
+var Layers = []Layer{Domain, Ports, App, Handlers}
 
-// HandlersPatterns are the package patterns of the handlers. They have a deny
-// list, because their dependency tree is large.
-var HandlersPatterns = []string{"./internal/handlers/..."}
+// HandlersPatterns are the package patterns of the handlers.
+var HandlersPatterns = Handlers.Patterns
 
-// HandlersDeny are the own packages that the handlers do not import.
+// HandlersDeny are the own packages that the handlers do not import. They are
+// also not in the allow list. The deny entries stay as extra information.
 var HandlersDeny = []string{"internal/adapters"}

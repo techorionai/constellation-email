@@ -28,11 +28,17 @@ import (
 
 // Body limits. The send operation has a body of a maximum of 2 MiB (contract).
 // A template has a text part and an HTML part of 1 MiB each, and the JSON text
-// escapes can double the size of a part, so the template operations have a
-// larger limit.
+// escapes can make a part 6 times larger (a control character becomes the
+// 6 bytes \u0001 in JSON). The 2 parts need 12 MiB of JSON at most, and the
+// other fields are small. Thus the template write operations have a limit of
+// 16 MiB. Such a request can use 16 to 32 MiB of memory (the body and the
+// decoded parts). MaxConcurrentTemplateWrites limits the number of these
+// requests that the server reads at the same time, so that a principal with the
+// write scope cannot use much memory with parallel requests.
 const (
-	MaxBodyBytes         = 2 << 20
-	MaxTemplateBodyBytes = 8 << 20
+	MaxBodyBytes                = 2 << 20
+	MaxTemplateBodyBytes        = 16 << 20
+	MaxConcurrentTemplateWrites = 4
 )
 
 // Codes of the Problem of a request that the server cannot serve.
@@ -125,6 +131,8 @@ type Server struct {
 	d      Deps
 	log    *slog.Logger
 	authMW func(http.Handler) http.Handler
+	// templateSlots is the semaphore of the template write requests.
+	templateSlots chan struct{}
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
@@ -177,7 +185,7 @@ func New(d Deps) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Server{d: d, log: log}
+	s := &Server{d: d, log: log, templateSlots: make(chan struct{}, MaxConcurrentTemplateWrites)}
 	if d.Verifier != nil {
 		s.authMW = auth.Middleware(d.Verifier)
 	}
@@ -259,12 +267,49 @@ func (s *Server) recoverPanic(next http.Handler) http.Handler {
 	})
 }
 
+// isTemplateWrite tells if the request is a template write with a body: a
+// POST to /v1/templates, or a PATCH (or PUT) to /v1/templates/{id}. The match
+// is on whole path elements and on the methods that have a body. A GET, a
+// DELETE, a path such as /v1/templatesX, and a deeper path do not match.
+func isTemplateWrite(method, path string) bool {
+	switch method {
+	case http.MethodPost:
+		return path == "/v1/templates"
+	case http.MethodPatch, http.MethodPut:
+		id, ok := strings.CutPrefix(path, "/v1/templates/")
+		return ok && id != "" && !strings.Contains(id, "/")
+	}
+	return false
+}
+
+// limitTemplateWrites limits the number of template write requests that run at
+// the same time. A request takes a slot before the handler reads the body, and
+// after the token check and the scope check. It waits for a slot until its
+// context ends. Then it gets a 503 Problem.
+func (s *Server) limitTemplateWrites(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isTemplateWrite(r.Method, r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		select {
+		case s.templateSlots <- struct{}{}:
+			defer func() { <-s.templateSlots }()
+		case <-r.Context().Done():
+			w.Header().Set("Retry-After", "1")
+			s.writeProblem(w, r, http.StatusServiceUnavailable, "service_unavailable", "Service unavailable", "The server is busy. Try again later.")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // limitBody limits the size of the request body.
 func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
 			limit := int64(MaxBodyBytes)
-			if strings.HasPrefix(r.URL.Path, "/v1/templates") {
+			if isTemplateWrite(r.Method, r.URL.Path) {
 				limit = MaxTemplateBodyBytes
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -288,7 +333,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			s.writeProblem(w, r, http.StatusInternalServerError, "auth_not_configured", "Authentication not configured", "The server has an internal error.")
 			return
 		}
-		inner := auth.RequireScopes(scopes...)(next)
+		inner := auth.RequireScopes(scopes...)(s.limitTemplateWrites(next))
 		if ClassOf(scopes) == ClassWrite {
 			if route, ok := auditRoutes[r.Pattern]; ok {
 				inner = s.auditDenied(route, scopes, inner)

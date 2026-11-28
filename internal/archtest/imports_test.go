@@ -155,3 +155,30 @@ func TestU15_NewPortsAndAdapters(t *testing.T) {
 		})
 	}
 }
+
+// R1: the handlers rule has an allow list. A handler that imports a module that
+// is not on the list fails, also if the module is not a known provider SDK and
+// not in the forbidden list. The nested fixture module stands in for the SDK.
+func TestR1_HandlersAllowList(t *testing.T) {
+	r := archtest.HandlersRule(root)
+	if !r.AllowList {
+		t.Fatal("the handlers rule must have an allow list")
+	}
+	nested := archtest.Rule{
+		Dir: "testdata/nested", Module: "example.test/nested", AllowList: true, Own: []string{"port"},
+		Modules: r.Modules, Transitive: r.Transitive, Forbidden: r.Forbidden,
+	}
+	v := mustCheck(t, []string{"./port"}, nested)
+	if len(v) != 1 || v[0].Dependency != "example.test/fakesdk" || !strings.Contains(v[0].Reason, "not on the allow list") {
+		t.Fatalf("violations = %+v", v)
+	}
+	// The handlers rule also refuses the own adapters and the composition root,
+	// because they are not in the list of the own packages.
+	for _, own := range []string{"internal/adapters/smtp", "internal/services"} {
+		for _, allowed := range r.Own {
+			if own == allowed || strings.HasPrefix(own, allowed+"/") {
+				t.Errorf("the handlers rule allows %s", own)
+			}
+		}
+	}
+}
