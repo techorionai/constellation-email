@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -42,5 +43,31 @@ func TestHealthcheckAddress(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if got := runHealthcheck(&stdout, &stderr); got != 1 {
 		t.Fatalf("exit code = %d, want 1", got)
+	}
+}
+
+// The secrets subcommands need a subcommand and a name. A wrong call gives the
+// usage text and exit code 2, and it does not read the standard input.
+func TestSecretsUsage(t *testing.T) {
+	for _, args := range [][]string{{"secrets"}, {"secrets", "put"}, {"secrets", "list", "x"}, {"secrets", "put", "a", "b"}, {"secrets", "delete"}} {
+		var stdout, stderr bytes.Buffer
+		if got := run(args, &stdout, &stderr); got != 2 {
+			t.Fatalf("%v: exit code = %d, want 2", args, got)
+		}
+		if !strings.Contains(stderr.String(), "usage: email secrets put <name>") {
+			t.Fatalf("%v: stderr = %q", args, stderr.String())
+		}
+	}
+}
+
+// With no master key in the environment, the subcommand fails with a config
+// error and no value in the output.
+func TestSecretsNeedConfig(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if got := runSecrets([]string{"put", "smtp/password"}, strings.NewReader("top-secret-value\n"), &stdout, &stderr); got != 1 {
+		t.Fatalf("exit code = %d, want 1", got)
+	}
+	if strings.Contains(stdout.String()+stderr.String(), "top-secret-value") || !strings.Contains(stderr.String(), "config error") {
+		t.Fatalf("output = %q %q", stdout.String(), stderr.String())
 	}
 }

@@ -248,7 +248,7 @@ func NewEnv(ctx context.Context) (_ *Env, err error) {
 	if err := e.startEvents(ctx); err != nil {
 		return nil, err
 	}
-	if e.Mailpit, err = NewMailpit(ctx, MailpitOptions{AllowedRecipients: MailpitAllowedRecipients}); err != nil {
+	if e.Mailpit, err = NewMailpit(ctx, MailpitOptions{AllowedRecipients: MailpitAllowedRecipients, Network: e.Network.Name}); err != nil {
 		return nil, err
 	}
 	return e, nil
@@ -427,6 +427,14 @@ func (e *Env) ContainerEnv(t testing.TB) map[string]string {
 	return map[string]string{ //nolint:gosec // Throwaway passwords of test containers.
 		"EMAIL_DATABASE__URL":                         dbURL,
 		"EMAIL_DATABASE__NAME":                        dbName,
+		"EMAIL_DATABASE__MAX_CONNS":                   "14",
+		"EMAIL_PROVIDER":                              "smtp",
+		"EMAIL_SMTP__HOST":                            "mailpit",
+		"EMAIL_SMTP__PORT":                            "1025",
+		"EMAIL_SMTP__TLS":                             "none",
+		"EMAIL_SMTP__ALLOW_INSECURE":                  "true",
+		"EMAIL_SECRETS__MASTER_KEY":                   "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+		"EMAIL_SECRETS__MASTER_KEY_ID":                "test",
 		"EMAIL_VALKEY__ADDRESS":                       "vk:6379",
 		"EMAIL_VALKEY__PASSWORD":                      vkPassword,
 		"EMAIL_VALKEY__KEY_PREFIX":                    "email",

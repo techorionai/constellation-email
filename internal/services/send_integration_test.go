@@ -475,15 +475,17 @@ func TestSendI11_AtLeastOnce(t *testing.T) {
 	short := testserver.WithConfigure(func(c *config.Config) { c.SMTP.Timeout = time.Second; c.Worker.Lease = 32 * time.Second })
 	a := started(t, testserver.WithDB(db), testserver.WithAfterSend(hook), short)
 	wantStatus(t, "rule", createRule(t, a, adminToken(t), "sender", "domain", okDomain), http.StatusCreated)
-	b := started(t, testserver.WithDB(db), short)
 	subject := "i11-" + token8(t)
 	m := mustSend(t, a, contentRequest(subject))
 	env.Mailpit.WaitForSubject(t, subject, 1, 30*time.Second)
-	// The hook stopped the worker before the result. The status is sending.
+	// The hook stopped the worker before the result. The status is sending. The
+	// second instance starts after the crash, so that the first instance has the
+	// first attempt.
 	time.Sleep(time.Second)
-	if _, got := getMsg(t, b, senderToken(t), m.ID); got.Status != "sending" {
+	if _, got := getMsg(t, a, senderToken(t), m.ID); got.Status != "sending" {
 		t.Fatalf("the status after the crash is %q, want sending", got.Status)
 	}
+	b := started(t, testserver.WithDB(db), short)
 	got := env.Mailpit.WaitForSubject(t, subject, 2, 90*time.Second)
 	ids := map[string]bool{}
 	for _, r := range got {

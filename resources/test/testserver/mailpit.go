@@ -47,6 +47,9 @@ type MailpitOptions struct {
 	// of the auth file. The auth needs the certificate.
 	CertPEM, KeyPEM []byte
 	AuthLine        string
+	// Network is the name of a container network. The container joins it with
+	// the alias mailpit. An empty value means no network.
+	Network string
 }
 
 // StartMailpit starts a Mailpit container. The cleanup of t stops it.
@@ -77,13 +80,15 @@ func NewMailpit(ctx context.Context, o MailpitOptions) (*Mailpit, error) {
 		env["MP_SMTP_AUTH_FILE"] = "/certs/auth.txt"
 		files = append(files, testcontainers.ContainerFile{Reader: strings.NewReader(o.AuthLine + "\n"), ContainerFilePath: "/certs/auth.txt", FileMode: 0o644})
 	}
-	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image: MailpitImage, ExposedPorts: []string{"1025/tcp", "8025/tcp"}, Env: env, Files: files,
-			WaitingFor: wait.ForHTTP("/livez").WithPort("8025/tcp").WithStartupTimeout(2 * time.Minute),
-		},
-		Started: true,
-	})
+	req := testcontainers.ContainerRequest{
+		Image: MailpitImage, ExposedPorts: []string{"1025/tcp", "8025/tcp"}, Env: env, Files: files,
+		WaitingFor: wait.ForHTTP("/livez").WithPort("8025/tcp").WithStartupTimeout(2 * time.Minute),
+	}
+	if o.Network != "" {
+		req.Networks = []string{o.Network}
+		req.NetworkAliases = map[string][]string{o.Network: {"mailpit"}}
+	}
+	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{ContainerRequest: req, Started: true})
 	if err != nil {
 		return nil, fmt.Errorf("start mailpit: %w", err)
 	}
@@ -183,7 +188,7 @@ func (m *Mailpit) Received(ctx context.Context) ([]sendertest.Received, error) {
 		if err != nil {
 			return nil, err
 		}
-		r := sendertest.Received{EnvelopeFrom: d.ReturnPath, Raw: raw}
+		r := sendertest.Received{EnvelopeFrom: d.ReturnPath, Raw: stripBccHeader(raw)}
 		for _, list := range [][]mailpitAddress{d.To, d.Cc, d.Bcc} {
 			for _, a := range list {
 				r.EnvelopeTo = append(r.EnvelopeTo, a.Address)
@@ -240,4 +245,33 @@ func (m *Mailpit) WaitForSubject(t testing.TB, subject string, n int, limit time
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// stripBccHeader removes the header Bcc from the header block of a raw message.
+// Mailpit adds this header to a message that has recipients in the envelope only.
+// The message that the service sends has no such header (test U1 of the domain).
+// The harness gets the message as the provider received it, so it removes the
+// header that Mailpit added.
+func stripBccHeader(raw []byte) []byte {
+	head, body, found := bytes.Cut(raw, []byte("\r\n\r\n"))
+	if !found {
+		return raw
+	}
+	var out [][]byte
+	skip := false
+	for _, line := range bytes.Split(head, []byte("\r\n")) {
+		switch {
+		case len(line) > 0 && (line[0] == ' ' || line[0] == '\t'):
+			if skip {
+				continue
+			}
+		case bytes.HasPrefix(bytes.ToLower(line), []byte("bcc:")):
+			skip = true
+			continue
+		default:
+			skip = false
+		}
+		out = append(out, line)
+	}
+	return append(append(bytes.Join(out, []byte("\r\n")), []byte("\r\n\r\n")...), body...)
 }
