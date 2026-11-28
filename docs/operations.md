@@ -1,0 +1,59 @@
+# Operations
+
+## Secrets
+
+The provider credentials are in the secrets store of `platform-go`. The store keeps each value with envelope encryption in the table `platform_secrets` of PostgreSQL. The master key comes from `EMAIL_SECRETS__MASTER_KEY_FILE` and `EMAIL_SECRETS__MASTER_KEY_ID`. `EMAIL_SECRETS__PREVIOUS_KEYS_FILE` has the keys for a rotation.
+
+The binary has two subcommands. Each reads its config from the same variables as the service, but it needs only the database and the master key.
+
+```sh
+email secrets put smtp/password < password.txt
+email secrets delete smtp/password
+```
+
+- `put` reads the value from the standard input, so the value is not in the shell history and not in the list of processes. It removes one final newline.
+- A name matches `^[a-z0-9][a-z0-9._:/-]{0,199}$`. A value has 1 byte to 64 KiB.
+- Each command writes one audit entry (`email:secret:put` or `email:secret:delete`) with the actor `operator`. The entry has the name and no value.
+- The service reads the secret at start only. Restart the service after a change.
+- The commands run the migrations first, so they work on a new database.
+
+If `EMAIL_SMTP__USERNAME` is set and the secret does not exist, the start fails. The error names the secret and the command.
+
+## The queue
+
+The service keeps each message in PostgreSQL. PostgreSQL has the state. A Valkey sorted set (`email:sendq`) has the IDs of the messages and the time when each is due. Valkey has no backup, so a lost key loses no message: the reconcile job puts the IDs back.
+
+- `EMAIL_WORKER__CONCURRENCY` workers (default 4) read the queue each `EMAIL_WORKER__POLL_INTERVAL` (default 1 s).
+- A worker leases a message for `EMAIL_WORKER__LEASE` (default 2 minutes). The lease must be longer than the time limit of the provider plus 30 seconds. If the worker stops, the lease ends and another instance sends the message.
+- The reconcile job runs each `EMAIL_WORKER__RECONCILE_INTERVAL` (default 1 minute). It adds each message in the state `queued` or `sending` to the queue. A message that is in the queue does not change.
+- The lease script needs the Valkey commands `EVAL` and `EVALSHA`. The default rule of the Valkey user in `constellation-deploy` refuses them. Add the service to `VALKEY_SCRIPTING_SERVICES`. If the commands are refused, the queue gives `NOPERM` and the service sends no message. Valkey applies the key rule `~email:*` to the keys of the script.
+
+## Delivery is at least once
+
+If a worker stops after the provider accepts a message and before the result is written, the service sends the message a second time after the lease. A security notice that is lost is worse than one that arrives twice. The `Message-ID` header is the same for each attempt, so a receiver can find the copy.
+
+## Retries
+
+| Case | What the service does |
+| ---- | --------------------- |
+| `transient` error, `provider_unavailable` error, or a transient rejection of a recipient | A retry after `min(max, base * 2^(attempt-1))` with full jitter |
+| A permanent rejection of a recipient | The recipient fails. The other recipients go on |
+| A permanent error | Each pending recipient fails with `permanent_rejection` |
+| The last attempt | Each pending recipient fails. The message gets `attempts_exhausted` if no permanent rejection occurred |
+| A message older than `EMAIL_WORKER__MAX_AGE` | Each pending recipient fails. The message gets `expired`, and the service does not call the provider |
+| A message over the limit of the provider | `permanent_rejection`, and the service does not call the provider |
+
+The defaults are base 30 s (`EMAIL_WORKER__RETRY__BASE`), maximum 30 minutes (`__MAX`), and 8 attempts (`__ATTEMPTS`, 1 to 20). 8 attempts take about 2 hours. A retry sends only to the recipients that are still pending.
+
+## Metrics and logs
+
+| Name | Type | Attributes |
+| ---- | ---- | ---------- |
+| `constellation.email.messages` | Counter | `provider`, `result` (`sent`, `partially_sent`, `failed`, `suppressed`, `retry`, `provider_error`) |
+| `constellation.email.send.duration` | Histogram | `provider` |
+| `constellation.email.queue.depth` | Gauge | none |
+| `constellation.email.messages.accepted` | Counter | none |
+
+Each call of the provider has a span `email.send` with the attributes `email.provider`, `email.failure_kind`, and `email.failure_reason`.
+
+The result `provider_error` means that the configuration or the account of the provider has an error, for example a wrong password or a TLS error. The service writes an `error` log record with the provider, the kind, and the reason code (`auth_failed`, `tls_failed`). The messages stay in the queue and retry. If the error stays for more than about 2 hours, the queued messages fail with `attempts_exhausted`. A log record, a span, an event, and an audit entry have no address, no subject, no content, and no text of the provider.

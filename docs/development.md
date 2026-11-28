@@ -11,7 +11,7 @@
 
 The option `-race` needs a C compiler. A machine with no compiler runs the tests without it. The CI runs them with `-race`.
 
-The integration tests need Docker. They start PostgreSQL, Valkey, the identity image, and the events image. The first run pulls the images. Each integration test file has the build tag `integration`.
+The integration tests need Docker. They start PostgreSQL, Valkey, the identity image, the events image, and Mailpit. The first run pulls the images. Each integration test file has the build tag `integration`.
 
 ## Code generation
 
@@ -46,7 +46,8 @@ The package `resources/test/testserver` starts one network with:
 - one PostgreSQL container with the databases `identity` and `events`, and one new database for each email service,
 - one Valkey container,
 - the identity image `ghcr.io/techorionai/constellation-identity:0.9.1`,
-- the events image `ghcr.io/techorionai/constellation-events:0.2.1`.
+- the events image `ghcr.io/techorionai/constellation-events:0.2.1`,
+- Mailpit (`axllent/mailpit:v1.34.0`), the SMTP test server. It accepts recipients of the domain `example.test` only and rejects each other recipient with the reply `550 5.1.0`.
 
 The clients file of identity has these clients:
 
@@ -57,7 +58,12 @@ The clients file of identity has these clients:
 | `admin-svc` | `email:admin` | All email scopes |
 | `sender-svc` | `email:sender` | Send, read own messages, read templates |
 | `viewer-svc` | `email:viewer` | Read all |
+| `other-svc` | `email:sender` | A sender of another app, to test the read rule |
 | `noroles-svc` | none | A client with no role |
 | `reader-svc` | `events:reader` | Reads the event catalog |
 
-`SpanCapture` keeps the finished spans in memory. `WithPanicRoute` adds a test route that panics. `NewStreamReader` reads the event stream and the audit stream. `NewProxy` makes a TCP proxy that a test stops to make PostgreSQL not available.
+`SpanCapture` keeps the finished spans in memory. `WithPanicRoute` adds a test route that panics. `NewStreamReader` reads the event stream and the audit stream. `NewProxy` makes a TCP proxy that a test stops to make PostgreSQL not available. `NewTCPProxy` makes the same proxy for the SMTP server. A test stops it to make the provider not available, or sets `SetBlackhole` to make the provider accept a connection and give no answer.
+
+Mailpit shows the header `To` and not the envelope. A test that needs the envelope uses the SMTP server of the test process, `internal/adapters/smtp/smtptest`. It records the sender and the recipients, and it gives the replies that a test sets, for example `550 5.1.1` with the address in the text. It can also serve STARTTLS, implicit TLS, and `AUTH PLAIN`.
+
+The unit tests use the in-memory adapters (`internal/adapters/memory`, `internal/adapters/memorysender`) and the contract test suite. The package `internal/ports/mailsender/sendertest` is the suite. Run it in the tests of each new provider.
