@@ -52,6 +52,9 @@ func TestU11_SESConfigChecks(t *testing.T) {
 		{"SNS max age of 24h with a retention period of 24h", map[string]string{
 			"EMAIL_SES__SNS__MAX_AGE": "24h", "EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__PERIOD": "24h",
 		}, []string{"EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__PERIOD", "EMAIL_SES__SNS__MAX_AGE"}},
+		{"retention period equal to max age plus skew plus purge interval", map[string]string{
+			"EMAIL_SES__SNS__MAX_AGE": "1h", "EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__PERIOD": "2h5m",
+		}, []string{"EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__PERIOD"}},
 		{"SNS max age of 1 minute", map[string]string{"EMAIL_SES__SNS__MAX_AGE": "1m"}, []string{"EMAIL_SES__SNS__MAX_AGE"}},
 		{"SNS max age of 48 hours", map[string]string{"EMAIL_SES__SNS__MAX_AGE": "48h"}, []string{"EMAIL_SES__SNS__MAX_AGE"}},
 		{"11 topic ARNs", map[string]string{"EMAIL_SES__SNS__TOPIC_ARNS": strings.TrimSuffix(strings.Repeat(testTopic+",", 11), ",")}, []string{"EMAIL_SES__SNS__TOPIC_ARNS"}},
@@ -72,6 +75,15 @@ func TestU11_SESConfigChecks(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a period just above max age plus skew plus purge interval", func(t *testing.T) {
+		setSES(t)
+		t.Setenv("EMAIL_SES__SNS__MAX_AGE", "1h")
+		t.Setenv("EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__PERIOD", "2h6m")
+		if err := loadAndValidate(); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	t.Run("a valid pair of age and retention", func(t *testing.T) {
 		setSES(t)

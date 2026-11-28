@@ -22,6 +22,10 @@ var (
 	// ErrMalformed means that the notification is authentic but the service cannot
 	// decode it.
 	ErrMalformed = errors.New("the notification is malformed")
+	// ErrUnavailable means that the decoder cannot decide now, for example
+	// because a network call that it needs failed. The sender can send the
+	// notification again.
+	ErrUnavailable = errors.New("the decoder is not available")
 )
 
 // RefusedError is the error of a notification that a decoder refuses. It has a
@@ -47,6 +51,20 @@ func (e *MalformedError) Error() string { return "the notification is malformed:
 // Is makes errors.Is(err, ErrMalformed) true.
 func (e *MalformedError) Is(target error) bool { return target == ErrMalformed }
 
+// UnavailableError is the error of a decoder that cannot decide now.
+type UnavailableError struct {
+	Reason string
+}
+
+// Error returns the reason code.
+func (e *UnavailableError) Error() string { return "the decoder is not available: " + e.Reason }
+
+// Is makes errors.Is(err, ErrUnavailable) true.
+func (e *UnavailableError) Is(target error) bool { return target == ErrUnavailable }
+
+// Unavailable makes the error of a decoder that cannot decide now.
+func Unavailable(reason string) error { return &UnavailableError{Reason: reason} }
+
 // Refused makes the error of a notification that is not authentic.
 func Refused(reason string) error { return &RefusedError{Reason: reason} }
 
@@ -58,11 +76,14 @@ func Malformed(reason string) error { return &MalformedError{Reason: reason} }
 func Reason(err error) string {
 	var r *RefusedError
 	var m *MalformedError
+	var u *UnavailableError
 	switch {
 	case errors.As(err, &r):
 		return r.Reason
 	case errors.As(err, &m):
 		return m.Reason
+	case errors.As(err, &u):
+		return u.Reason
 	}
 	return ""
 }
@@ -87,7 +108,8 @@ type Notification struct {
 
 // Decoder checks a request of a provider and decodes it. Decode returns
 // ErrRefused (also as a wrapped error) for a request that is not authentic, and
-// ErrMalformed for a request that is authentic and not readable. A notification
+// ErrMalformed for a request that is authentic and not readable, and
+// ErrUnavailable if a failure that can pass stops the check. A notification
 // that the service does not use gives an empty Notification and no error. A
 // decoder does not log or return the body, the signature, the certificate, the
 // subject, the headers, or the diagnostic text.

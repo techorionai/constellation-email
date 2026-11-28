@@ -65,9 +65,10 @@ type ca struct {
 }
 
 type served struct {
-	pem      []byte
-	redirect bool
-	slow     bool
+	pem         []byte
+	redirect    bool
+	slow        bool
+	serverError bool
 }
 
 // Cert is a signing certificate that the server serves.
@@ -90,6 +91,8 @@ type CertSpec struct {
 	Redirect bool
 	// Slow makes the server give no answer for 20 seconds.
 	Slow bool
+	// ServerError makes the server answer with status 503, a failure that can pass.
+	ServerError bool
 }
 
 func newCA(t testing.TB, name string) *ca {
@@ -175,6 +178,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case cert.serverError:
+		w.WriteHeader(http.StatusServiceUnavailable)
 	case cert.redirect:
 		http.Redirect(w, r, "https://"+Host+"/SimpleNotificationService-00000000000000000000000000000000.pem", http.StatusFound)
 	case cert.slow:
@@ -256,7 +261,7 @@ func (s *Server) NewCert(spec CertSpec) *Cert {
 	}
 	path := s.nextPath()
 	s.mu.Lock()
-	s.certs[path] = &served{pem: pemBytes, redirect: spec.Redirect, slow: spec.Slow}
+	s.certs[path] = &served{pem: pemBytes, redirect: spec.Redirect, slow: spec.Slow, serverError: spec.ServerError}
 	s.mu.Unlock()
 	return &Cert{URL: "https://" + Host + path, key: key, s: s}
 }

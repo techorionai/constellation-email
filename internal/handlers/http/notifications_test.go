@@ -150,6 +150,7 @@ func TestU10_ProviderNotificationRoute(t *testing.T) {
 		}{
 			{"refused", providernotices.Refused("signature-secret-reason"), 403, "notification_refused"},
 			{"malformed", providernotices.Malformed("ses_json"), 400, "invalid_notification"},
+			{"unavailable", providernotices.Unavailable("cert_download"), 503, "unavailable"},
 		} {
 			e := newNotifyEnv(t, "", func(providernotices.Raw) (providernotices.Notification, error) {
 				return providernotices.Notification{}, tc.err
@@ -283,6 +284,57 @@ func TestU10_ProviderNotificationRoute(t *testing.T) {
 		}
 		if r := f.post(notifyPath, "text/plain", "198.51.100.2:1", []byte("good"), nil); r.code != 204 {
 			t.Errorf("a valid notification from another address: status %d", r.code)
+		}
+	})
+}
+
+// R1: a request that the route or the decoder rejects counts as a refused request
+// of its source, and does not use the window of the provider key. An address that
+// sends malformed requests gets 429, and a valid notification from another address
+// gets 204. An IPv6 source is one key for its /64 network.
+func TestR1_RejectedRequestsDoNotBlockTheRoute(t *testing.T) {
+	t.Run("malformed requests of one address", func(t *testing.T) {
+		e := newNotifyEnv(t, "", okDecoder)
+		blocked := 0
+		for range 60 {
+			if r := e.post(notifyPath, "text/plain", "192.0.2.77:1", nil, func(req *http.Request) { req.Header.Set("Content-Type", "application/octet-stream") }); r.code == 429 {
+				blocked++
+			}
+		}
+		if blocked < 50 {
+			t.Errorf("the attacker got 429 %d times, want at least 50", blocked)
+		}
+		if r := e.post(notifyPath, "text/plain", "198.51.100.2:1", []byte("good"), nil); r.code != 204 {
+			t.Errorf("a valid notification from another address: status %d, want 204", r.code)
+		}
+	})
+	t.Run("malformed bodies of one address", func(t *testing.T) {
+		e := newNotifyEnv(t, "", func(providernotices.Raw) (providernotices.Notification, error) {
+			return providernotices.Notification{}, providernotices.Malformed("ses_json")
+		})
+		for range 60 {
+			e.post(notifyPath, "text/plain", "192.0.2.78:1", []byte("x"), nil)
+		}
+		e.dec.f = func(providernotices.Raw) (providernotices.Notification, error) {
+			return providernotices.Notification{}, nil
+		}
+		if r := e.post(notifyPath, "text/plain", "192.0.2.78:1", []byte("x"), nil); r.code != 429 {
+			t.Errorf("the same address: status %d, want 429", r.code)
+		}
+		if r := e.post(notifyPath, "text/plain", "198.51.100.2:1", []byte("good"), nil); r.code != 204 {
+			t.Errorf("another address: status %d, want 204", r.code)
+		}
+	})
+	t.Run("addresses of one IPv6 network are one source", func(t *testing.T) {
+		e := newNotifyEnv(t, "", okDecoder)
+		for i := range 8 {
+			e.post(notifyPath, "application/json", fmt.Sprintf("[2001:db8:1:2::%x]:1", i+1), nil, nil)
+		}
+		if r := e.post(notifyPath, "text/plain", "[2001:db8:1:2:ffff::9]:1", []byte("x"), nil); r.code != 429 {
+			t.Errorf("a new address of the same /64: status %d, want 429", r.code)
+		}
+		if r := e.post(notifyPath, "text/plain", "[2001:db8:1:3::1]:1", []byte("x"), nil); r.code != 204 {
+			t.Errorf("an address of another /64: status %d, want 204", r.code)
 		}
 	})
 }

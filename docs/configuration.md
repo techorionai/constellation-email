@@ -37,7 +37,7 @@ The start fails before any connection if one of these checks fails. Each error n
 
 - `EMAIL_PROVIDER` is not a key of the provider map. The error lists the permitted values.
 - A value of the provider section is not valid, for example a missing `EMAIL_SMTP__HOST`, `EMAIL_SMTP__TLS=none` with no `EMAIL_SMTP__ALLOW_INSECURE=true`, a missing `EMAIL_SES__REGION`, a missing `EMAIL_SES__SNS__TOPIC_ARNS`, or an `http` value of `EMAIL_SES__ENDPOINT` with no `EMAIL_SES__ALLOW_INSECURE=true`.
-- With the provider `ses`, `EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__PERIOD` is not more than `EMAIL_SES__SNS__MAX_AGE`. A replay that is older than the maximum age fails the age check, so the table of the IDs must keep each ID for longer than that age.
+- With the provider `ses`, `EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__PERIOD` is not more than `EMAIL_SES__SNS__MAX_AGE` plus 5 minutes (the future clock skew) plus `EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__INTERVAL` (the purge interval, 1 hour by default). A replay that is older than the maximum age fails the age check, so the table of the IDs must keep each ID for longer than that time.
 - `EMAIL_WORKER__LEASE` is not more than the time limit of the provider plus 30 seconds.
 - `EMAIL_WORKER__MAX_AGE` is not less than the retention period of the messages.
 - `EMAIL_DATABASE__MAX_CONNS` is less than 10 plus the number of workers.

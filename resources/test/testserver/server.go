@@ -212,7 +212,7 @@ func (e *Env) StartE(t testing.TB, opts ...Option) (*Server, error) {
 		t.Setenv("AWS_ACCESS_KEY_ID", "test")
 		t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
 		t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
-		svcOpts = append(svcOpts, services.WithSESOptions(ses.WithEmulatorMessageID()), services.WithSNSOptions(s.ses.sns.Options()...))
+		svcOpts = append(svcOpts, services.WithProviderOptions("ses", services.SESTestOptions([]ses.Option{ses.WithEmulatorMessageID()}, s.ses.sns.Options())))
 	}
 	if s.afterSend != nil {
 		svcOpts = append(svcOpts, services.WithAfterSend(s.afterSend))

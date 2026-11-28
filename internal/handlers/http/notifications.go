@@ -55,6 +55,7 @@ func source(ctx context.Context, r *http.Request) string {
 func (s *Server) notificationPrecheck(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ContentLength > MaxNotificationBodyBytes {
+			s.refuseSource(r)
 			s.writeProblem(w, r, http.StatusRequestEntityTooLarge, CodeContentTooLarge, "Content too large", "The request body is too large.")
 			return
 		}
@@ -66,12 +67,22 @@ func (s *Server) notificationPrecheck(next http.Handler) http.Handler {
 			}
 		}
 		if typ, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || typ != "text/plain" {
+			s.refuseSource(r)
 			s.writeProblem(w, r, http.StatusBadRequest, commands.CodeInvalidNotification, "Invalid request", "The notification is not valid.")
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, MaxNotificationBodyBytes)
 		next.ServeHTTP(w, r)
 	})
+}
+
+// refuseSource counts a request that the route rejects as a refused request of
+// its source (finding R1). Then a client that sends requests that no decoder
+// accepts gets 429 and does not use the window of the provider key.
+func (s *Server) refuseSource(r *http.Request) {
+	if s.d.NotificationGate != nil {
+		s.d.NotificationGate.Refuse(source(r.Context(), r))
+	}
 }
 
 // ProviderNotificationsReceive implements gen.StrictServerInterface. It gives the
@@ -84,6 +95,9 @@ func (s *Server) ProviderNotificationsReceive(ctx context.Context, req gen.Provi
 	}
 	headers, ok := copyHeaders(r.Header)
 	if !ok {
+		if s.d.NotificationGate != nil {
+			s.d.NotificationGate.Refuse(source(ctx, r))
+		}
 		return nil, apperrors.NewBadRequest(commands.CodeInvalidNotification, "The notification is not valid.")
 	}
 	var body []byte

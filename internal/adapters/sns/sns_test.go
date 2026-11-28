@@ -150,6 +150,20 @@ func TestU5_Checks(t *testing.T) {
 		}
 	})
 
+	// R7: a failure of the network is not a refusal. SNS sends the notification
+	// again for 503 and does not send it again for 403.
+	t.Run("a certificate server that fails gives ErrUnavailable and not ErrRefused", func(t *testing.T) {
+		d, p := newDecoder(t, srv)
+		cert := srv.NewCert(snstest.CertSpec{ServerError: true})
+		_, err := decode(d, cert.Sign(note("unavailable", now)))
+		if !errors.Is(err, providernotices.ErrUnavailable) || errors.Is(err, providernotices.ErrRefused) {
+			t.Fatalf("error = %v, want ErrUnavailable", err)
+		}
+		if p.calls.Load() != 0 {
+			t.Errorf("the payload decoder ran %d times", p.calls.Load())
+		}
+	})
+
 	t.Run("a bad signature is refused", func(t *testing.T) {
 		d, _ := newDecoder(t, srv)
 		other := srv.NewCert(snstest.CertSpec{})

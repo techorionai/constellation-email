@@ -43,7 +43,7 @@ The package `internal/ports/mailsender/sendertest` has `Run(t, Harness)`. Each a
 1. Add `internal/adapters/<provider>/`. It implements `mailsender.Sender` and maps each provider error and reply to the domain types. No text of a reply leaves the adapter.
 2. Call `sendertest.Run` in its tests with a harness for an emulator or a test server.
 3. Add the SDK prefix to `internal/archtest/forbidden.go` and to the deny lists of `.golangci.yml`. The depguard rule `adapter-<provider>` is there for the adapters of this repository.
-4. Add a config section `EMAIL_<PROVIDER>__*` and an entry in the map `providers` of `internal/services/providers.go`.
+4. Add a config section `EMAIL_<PROVIDER>__*`. Add a file `internal/services/providers_<provider>.go` with the config checks and the `build` function, and an entry in the map `providers` of `internal/services/providers.go`. Do not change `services.go`. A test gives options to the provider with `services.WithProviderOptions`, and the provider file defines the type of the options.
 5. If the provider sends delivery notifications, add a decoder for the port `providernotices` and call `noticestest.Run` in its tests. Return the decoder from the `build` function of the map entry. See [Architecture](architecture.md).
 
 ## SMTP
@@ -139,12 +139,34 @@ An SES error text can have an address, for example the `MessageRejected` text fo
 4. Set the topic ARN in `EMAIL_SES__SNS__TOPIC_ARNS`. A message of another topic is refused with 403.
 5. Set an SNS delivery retry policy for the HTTPS subscription. A flood of refused requests from one source can use the limit of that source for a short time, and the retry policy gives time to recover.
 6. Open the endpoint on a reverse proxy that has a public certificate. SNS must connect with HTTPS. If a reverse proxy runs in front of the service, set `EMAIL_HTTP__TRUSTED_PROXIES`, so that the limit of refused requests uses the address of the client and not the address of the proxy.
+7. Limit who can publish to the topic. SNS signs each message that a publisher sends, so the signature does not prove that SES made the message. A principal that can publish to the topic can forge a complaint and suppress a recipient. Set a topic policy that allows `sns:Publish` only for the SES service principal, with the account and the identity as conditions. Replace the placeholders:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "AllowSESPublish",
+         "Effect": "Allow",
+         "Principal": { "Service": "ses.amazonaws.com" },
+         "Action": "sns:Publish",
+         "Resource": "arn:aws:sns:<region>:<account>:<topic>",
+         "Condition": {
+           "StringEquals": { "aws:SourceAccount": "<account>" },
+           "StringLike": { "aws:SourceArn": "arn:aws:ses:<region>:<account>:*" }
+         }
+       }
+     ]
+   }
+   ```
+
+   Give no other principal `sns:Publish` on the topic.
 
 The IAM actions that the service needs are `ses:SendEmail` and `ses:SendRawEmail` on the ARN of the sender identity and on the ARN of the configuration set. The service needs no SNS permission.
 
 ### What the service checks in a notification
 
-In this order: the body is a JSON object of 512 KiB or less, the type is `Notification`, `SubscriptionConfirmation`, or `UnsubscribeConfirmation`, the signature version is `2`, the topic is in the list, the timestamp is not older than `EMAIL_SES__SNS__MAX_AGE` and not more than 5 minutes in the future, the certificate URL is `https` on a host `sns.<region>.amazonaws.com` with the region of the topic and a file name `SimpleNotificationService-<hex>.pem`, the certificate chains to the roots of the system, and the signature is valid. The service makes no network request for a message that fails one of the first 6 checks. The certificate download has a timeout of 5 seconds, a size limit of 16 KiB, and no redirect. A cache keeps at most 32 certificates for 24 hours.
+In this order: the body is a JSON object of 512 KiB or less, the type is `Notification`, `SubscriptionConfirmation`, or `UnsubscribeConfirmation`, the signature version is `2`, the topic is in the list, the timestamp is not older than `EMAIL_SES__SNS__MAX_AGE` and not more than 5 minutes in the future, the certificate URL is `https` on a host `sns.<region>.amazonaws.com` with the region of the topic and a file name `SimpleNotificationService-<hex>.pem`, the certificate chains to the roots of the system, and the signature is valid. The service makes no network request for a message that fails one of the first 6 checks. The certificate download has a timeout of 5 seconds, a size limit of 16 KiB, and no redirect. A network failure or a status 5xx of the download gives 503, so SNS sends the message again. A certificate that is not valid gives 403. A cache keeps at most 32 certificates for 24 hours.
 
 For a subscription confirmation, the service sends one `GET` to the `SubscribeURL` after all checks. The URL must have the same host rules, the path `/`, the action `ConfirmSubscription`, and the signed topic ARN. The `GET` has no redirect and a timeout of 5 seconds.
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -73,6 +74,7 @@ func NewNotificationGate(now func() time.Time) *NotificationGate {
 // keys. A request for a key that no decoder has is a refused request, so the
 // limit of the source stops a flood of random keys.
 func (g *NotificationGate) Admit(source, providerKey string) (retryAfter time.Duration, ok bool) {
+	source = sourceKey(source)
 	t := g.now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -101,8 +103,28 @@ func (g *NotificationGate) Admit(source, providerKey string) (retryAfter time.Du
 	return 0, true
 }
 
-// Refuse counts a refused request of the source.
+// sourceKey is the key of a client address in the refused limit. An IPv6 address
+// is one key for its /64 network, because one client can use all addresses of
+// the network. An IPv4 address and a text that is not an address stay as they
+// are.
+func sourceKey(source string) string {
+	a, err := netip.ParseAddr(source)
+	if err != nil || a.Is4() || a.Is4In6() {
+		return source
+	}
+	p, err := a.Prefix(64)
+	if err != nil {
+		return source
+	}
+	return p.String()
+}
+
+// Refuse counts a refused request of the source. A request that the route
+// rejects before the decoder accepts it is a refused request: the media type, the
+// size, the headers, and the body format. Only a request that the decoder
+// accepts is not refused.
 func (g *NotificationGate) Refuse(source string) {
+	source = sourceKey(source)
 	t := g.now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -210,7 +232,13 @@ func (h *RecordProviderNotificationHandler) Execute(ctx context.Context, cmd Rec
 	switch {
 	case errors.Is(err, providernotices.ErrRefused):
 		return h.refuse(ctx, cmd, label, providernotices.Reason(err))
+	case errors.Is(err, providernotices.ErrUnavailable):
+		// A failure that can pass. The sender can send the notification again.
+		h.count(ctx, label, "unavailable")
+		h.d.Log.WarnContext(ctx, "a provider notification decoder is not available", "provider", label, "reason", providernotices.Reason(err))
+		return apperrors.NewUnavailable()
 	case errors.Is(err, providernotices.ErrMalformed):
+		h.d.Gate.Refuse(cmd.Source)
 		h.count(ctx, label, "malformed")
 		h.d.Log.InfoContext(ctx, "a provider notification is malformed", "provider", label, "reason", providernotices.Reason(err))
 		return apperrors.NewBadRequest(CodeInvalidNotification, "The notification is not valid.")

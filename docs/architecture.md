@@ -64,7 +64,7 @@ A provider that reports the delivery of a message sends a notification to the se
 
 `noticestest.Run(t, Harness)` is the contract test suite of the port. It runs the cases N1 to N10: the 3 kinds, a message with a changed byte, a body that is not JSON, a kind that the service does not use, the same notification 2 times, the types of the event, and a changed ID outside the authenticated part. Each decoder calls it.
 
-The adapters for SES are `internal/adapters/sns` (the envelope, the signature, and the subscription confirmation) and `internal/adapters/sesnotify` (the SES JSON in the 2 forms). `sns` imports the standard library and the port only. `sesnotify` imports the standard library, the domain, and the port only. The map entry `ses` in `internal/services/providers.go` makes the sender and the joined decoder. The service registers a decoder only for the selected provider.
+The adapters for SES are `internal/adapters/sns` (the envelope, the signature, and the subscription confirmation) and `internal/adapters/sesnotify` (the SES JSON in the 2 forms). `sns` imports the standard library and the port only. `sesnotify` imports the standard library, the domain, and the port only. The map entry `ses` in `internal/services/providers.go` points to `internal/services/providers_ses.go`. That file makes the sender and the joined decoder, and it is the only file of the composition root that imports these adapters. The service registers a decoder only for the selected provider.
 
 The command `RecordProviderNotification` in the application layer calls the decoder of the provider key. In one transaction it records the notification ID, finds the message by the provider reference, and applies each event with the state rules of the domain: `delivered` does not replace `bounced` or `complained`, and `bounced` does not replace `complained`. It writes one event for each notification that changes a recipient, the suppression of a permanent bounce or of a complaint, and the audit entries. The handler, the command, and the domain have no provider name, no provider header name, and no provider check.
 
@@ -83,7 +83,7 @@ The R13 item (inbound email) adds a field for inbound messages to `Notification`
 1. Add the adapter in `internal/adapters/<provider>/`. It implements `mailsender.Sender` and maps each provider error and reply to the domain types. No text of a reply leaves the adapter.
 2. Call `sendertest.Run` in its tests with a harness for an emulator or a test server.
 3. Add the prefix of the provider SDK to `internal/archtest/forbidden.go`, and to the deny list of each of the 4 layer rules in `.golangci.yml`.
-4. Add a config section `EMAIL_<PROVIDER>__*` and an entry in the map in `internal/services/providers.go`.
+4. Add a config section `EMAIL_<PROVIDER>__*`, a file `internal/services/providers_<provider>.go`, and an entry in the map in `internal/services/providers.go`. Do not change `services.go`.
 5. If the provider sends delivery notifications, add a decoder for the port `providernotices`, call `noticestest.Run` in its tests, and return the decoder from the map entry.
 
 ### Add a module to the allow list

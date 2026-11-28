@@ -46,8 +46,6 @@ import (
 
 	"github.com/techorionai/constellation-email/api/openapi"
 	"github.com/techorionai/constellation-email/internal/adapters/postgres"
-	sesadapter "github.com/techorionai/constellation-email/internal/adapters/ses"
-	snsadapter "github.com/techorionai/constellation-email/internal/adapters/sns"
 	"github.com/techorionai/constellation-email/internal/adapters/valkeyqueue"
 	"github.com/techorionai/constellation-email/internal/app/commands"
 	"github.com/techorionai/constellation-email/internal/app/queries"
@@ -67,28 +65,29 @@ import (
 const appName = "email"
 
 type options struct {
-	sesOpts    []sesadapter.Option
-	snsOpts    []snsadapter.Option
-	log        *slog.Logger
-	clock      func() time.Time
-	testRoutes map[string]http.Handler
-	afterSend  func(domain.MessageID) bool
+	// providerOpts has the test options of each provider, by the value of
+	// EMAIL_PROVIDER. The file of the provider reads its own entry.
+	providerOpts map[string][]any
+	log          *slog.Logger
+	clock        func() time.Time
+	testRoutes   map[string]http.Handler
+	afterSend    func(domain.MessageID) bool
 }
 
 // Option changes the composition. The options are for tests. Production code
 // uses the config.
 type Option func(*options)
 
-// WithSESOptions adds options to the SES sender. Tests use it. Production code
-// does not.
-func WithSESOptions(opts ...sesadapter.Option) Option {
-	return func(o *options) { o.sesOpts = append(o.sesOpts, opts...) }
-}
-
-// WithSNSOptions adds options to the SNS decoder. Tests use it. Production code
-// does not.
-func WithSNSOptions(opts ...snsadapter.Option) Option {
-	return func(o *options) { o.snsOpts = append(o.snsOpts, opts...) }
+// WithProviderOptions adds test options for the provider with this value of
+// EMAIL_PROVIDER. The file of the provider defines the type of the options and
+// ignores the options of other providers. Tests use it. Production code does not.
+func WithProviderOptions(provider string, opts ...any) Option {
+	return func(o *options) {
+		if o.providerOpts == nil {
+			o.providerOpts = map[string][]any{}
+		}
+		o.providerOpts[provider] = append(o.providerOpts[provider], opts...)
+	}
 }
 
 // WithLogger sets the logger of the service.

@@ -237,6 +237,10 @@ func (d *Decoder) Decode(ctx context.Context, raw providernotices.Raw) (provider
 		if ctx.Err() != nil {
 			return providernotices.Notification{}, ctx.Err()
 		}
+		if errors.Is(err, providernotices.ErrUnavailable) {
+			// A network failure can pass. SNS sends the notification again for 503.
+			return providernotices.Notification{}, err
+		}
 		return providernotices.Notification{}, providernotices.Refused("cert")
 	}
 	if !verify(cert, env) {
@@ -382,15 +386,21 @@ func (d *Decoder) download(ctx context.Context, u *url.URL) (*x509.Certificate, 
 	}
 	resp, err := d.client.Do(req) //nolint:gosec // The URL passed the SNS host and path checks.
 	if err != nil {
-		return nil, errors.New("sns: the certificate download failed")
+		return nil, providernotices.Unavailable("cert_download")
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 500 {
+		return nil, providernotices.Unavailable("cert_download")
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, errors.New("sns: the certificate download gave a status that is not 200")
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCertBytes+1))
-	if err != nil || len(data) > maxCertBytes {
-		return nil, errors.New("sns: the certificate is too large or not readable")
+	if err != nil {
+		return nil, providernotices.Unavailable("cert_download")
+	}
+	if len(data) > maxCertBytes {
+		return nil, errors.New("sns: the certificate is too large")
 	}
 	block, _ := pem.Decode(data)
 	if block == nil || block.Type != "CERTIFICATE" {
@@ -426,10 +436,13 @@ func (d *Decoder) confirm(ctx context.Context, e envelope, region string) error 
 	}
 	resp, err := d.client.Do(req) //nolint:gosec // The URL passed the SNS host, path, and query checks.
 	if err != nil {
-		return errors.New("sns: the confirmation request failed")
+		return providernotices.Unavailable("confirm")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConfirmRead))
+	if resp.StatusCode >= 500 {
+		return providernotices.Unavailable("confirm")
+	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return errors.New("sns: the confirmation gave a status that is not 2xx")
 	}
