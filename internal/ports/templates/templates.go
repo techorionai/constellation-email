@@ -41,6 +41,8 @@ type Repository interface {
 	Delete(ctx context.Context, id string) (domain.Template, error)
 	// Get returns a template, or ErrNotFound.
 	Get(ctx context.Context, id string) (domain.Template, error)
+	// GetByKey returns the template with the key, or ErrNotFound.
+	GetByKey(ctx context.Context, key string) (domain.Template, error)
 	// List returns at most limit templates, newest first, after the cursor. A
 	// nil cursor starts at the newest template.
 	List(ctx context.Context, after *Cursor, limit int) ([]domain.Template, error)
