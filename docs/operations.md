@@ -30,7 +30,7 @@ The service keeps each message in PostgreSQL. PostgreSQL has the state. A Valkey
 
 ## Delivery is at least once
 
-If a worker stops after the provider accepts a message and before the result is written, the service sends the message a second time after the lease. A security notice that is lost is worse than one that arrives twice. The `Message-ID` header is the same for each attempt, so a receiver can find the copy.
+A worker can stop after the provider accepts a message and before the service writes the result. Then the service sends the message a second time after the lease. A security notice that is lost is worse than one that arrives twice. The `Message-ID` header is the same for each attempt, so a receiver can find the copy.
 
 ## Retries
 
