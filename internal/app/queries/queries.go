@@ -8,6 +8,7 @@ import (
 
 	apperrors "github.com/techorionai/constellation-email/internal/common/errors"
 	"github.com/techorionai/constellation-email/internal/domain"
+	"github.com/techorionai/constellation-email/internal/ports/messages"
 	"github.com/techorionai/constellation-email/internal/ports/senderrules"
 	"github.com/techorionai/constellation-email/internal/ports/suppressions"
 	"github.com/techorionai/constellation-email/internal/ports/templates"
@@ -31,7 +32,7 @@ const (
 // mapStoreError maps an error of a store.
 func mapStoreError(err error) error {
 	if errors.Is(err, templates.ErrUnavailable) || errors.Is(err, senderrules.ErrUnavailable) ||
-		errors.Is(err, suppressions.ErrUnavailable) {
+		errors.Is(err, suppressions.ErrUnavailable) || errors.Is(err, messages.ErrUnavailable) {
 		return apperrors.NewUnavailable()
 	}
 	return err

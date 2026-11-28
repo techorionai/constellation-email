@@ -16,6 +16,7 @@ const (
 	OpTemplatesList    = "Templates_list"
 	OpSenderRulesList  = "SenderRules_list"
 	OpSuppressionsList = "Suppressions_list"
+	OpMessagesList     = "Messages_list"
 )
 
 // checkBytes is the length of the check value at the end of a token.
@@ -42,12 +43,18 @@ type pageTokenBody struct {
 	ID      string `json:"i"`
 	App     string `json:"a,omitempty"`
 	Reason  string `json:"r,omitempty"`
+	Status  string `json:"s,omitempty"`
+	From    string `json:"f,omitempty"`
+	To      string `json:"t,omitempty"`
 }
 
 // filters are the filters of a list that a token has.
 type filters struct {
 	App    string
 	Reason string
+	Status string
+	From   string
+	To     string
 }
 
 // encodePageToken makes an opaque token. The token ends with a short check
@@ -56,7 +63,7 @@ type filters struct {
 // position in the list that the caller can read.
 func encodePageToken(op string, f filters, p position) string {
 	body, err := json.Marshal(pageTokenBody{
-		Op: op, Created: p.CreatedAt.UTC().Format(time.RFC3339Nano), ID: p.ID, App: f.App, Reason: f.Reason,
+		Op: op, Created: p.CreatedAt.UTC().Format(time.RFC3339Nano), ID: p.ID, App: f.App, Reason: f.Reason, Status: f.Status, From: f.From, To: f.To,
 	})
 	if err != nil {
 		// The body has strings only.
@@ -85,7 +92,7 @@ func decodePageToken(op string, f filters, token string) (position, error) {
 	var b pageTokenBody
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&b); err != nil || b.Op != op || b.App != f.App || b.Reason != f.Reason {
+	if err := dec.Decode(&b); err != nil || b.Op != op || b.App != f.App || b.Reason != f.Reason || b.Status != f.Status || b.From != f.From || b.To != f.To {
 		return position{}, errPageToken
 	}
 	created, err := time.Parse(time.RFC3339Nano, b.Created)
