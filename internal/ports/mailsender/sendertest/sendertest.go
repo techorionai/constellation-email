@@ -53,6 +53,10 @@ type Harness struct {
 	// Timeout is the time limit of a send that the sender from New has. It
 	// defaults to 30 seconds.
 	Timeout time.Duration
+	// SkipReason gives the reason that a provider cannot run a case (optional).
+	// The key is the case ID, for example C9. The suite skips the case with this
+	// reason.
+	SkipReason map[string]string
 }
 
 var seq atomic.Int64
@@ -310,6 +314,9 @@ func Run(t *testing.T, h Harness) {
 	})
 
 	t.Run("C9_permanent_rejection", func(t *testing.T) {
+		if r := h.SkipReason["C9"]; r != "" {
+			t.Skip(r)
+		}
 		if h.RejectAddress == "" {
 			t.Skip("the harness has no RejectAddress")
 		}
@@ -384,6 +391,9 @@ func Run(t *testing.T, h Harness) {
 	})
 
 	t.Run("C13_transient_rejection", func(t *testing.T) {
+		if r := h.SkipReason["C13"]; r != "" {
+			t.Skip(r)
+		}
 		if h.DeferAddress == "" {
 			t.Skip("the harness has no DeferAddress")
 		}

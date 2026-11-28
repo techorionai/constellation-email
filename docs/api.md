@@ -21,8 +21,25 @@ The contract is `api/openapi/Constellation.Email.openapi.yaml`. This page gives 
 | `Messages_send` | `POST /v1/messages` | `email:message:send` |
 | `Messages_list` | `GET /v1/messages` | `email:message:read` |
 | `Messages_get` | `GET /v1/messages/{id}` | `email:message:read` |
+| `ProviderNotifications_receive` | `POST /v1/provider-notifications/{provider}` | None. The provider has no token |
 
 No operation returns 501. The service checks the token and the scope first. Then it checks the body and runs the operation. See the section "Messages".
+
+## Provider notifications
+
+The operation `ProviderNotifications_receive` is the endpoint that an email provider calls to report the delivery of a message. The client of this API does not call it. The path has the provider key of the configuration, for example `ses`. The body is the raw text of the notification, with the content type `text/plain`. The route has no bearer token, no scope check, and no `app` claim.
+
+The service does the checks in this order, as the contract says:
+
+1. The size of the body. A body of more than 512 KiB gives 413 `content_too_large`.
+2. The rate limits. A source with more than 5 refused requests in the last 10 seconds gives 429 with `Retry-After: 10`. A provider key with more than 50 requests in one second gives 429 with `Retry-After: 1`.
+3. The media type. A type that is not `text/plain` (parameters such as `charset` are permitted) gives 400 `invalid_notification`. More than 100 headers or more than 32 KiB of header data also give 400.
+4. The provider key and the authenticity. A key that the configuration does not have gives the same 403 `notification_refused` as a request that fails the check. The problem does not say which check failed. The service writes a `warn` log record and counts the result `refused` with the provider key and a fixed reason code. A refused request counts for the limit of its source.
+5. The decode. A request that is authentic and that the service cannot read gives 400 `invalid_notification`.
+
+A valid notification, a duplicate, a notification for a message that the retention job deleted, and a kind that the service does not use all give 204. A store that is not available gives 503 with `Retry-After`. A store error gives 500.
+
+The source of the limit is the client address. If `EMAIL_HTTP__TRUSTED_PROXIES` is empty, it is the remote address of the connection, and the service ignores `X-Forwarded-For`. If the remote address is in a prefix of the list, the service reads `X-Forwarded-For` from right to left. The client address is the first address that is not in the list. If a value is not an IP address, the client address is the last trusted address. Behind a reverse proxy, set the list. Without it, all requests of the proxy have one address, and 6 refused requests would block all notifications.
 
 ## Roles
 
@@ -126,7 +143,7 @@ The service reads the key before all other checks. A retry of an accepted reques
 | `failed` | The provider accepted no recipient. `failureCode` is `permanent_rejection`, `attempts_exhausted`, or `expired` |
 | `suppressed` | Each recipient has a suppression |
 
-The SMTP provider gives no delivery notification, so a message stays `sent` after the send (see [Providers](providers.md)).
+A message stays `sent` or `partially_sent` after the send. A delivery notification changes only the status of a recipient. The recipient statuses are `pending`, `sent`, `delivered`, `bounced`, `complained`, `suppressed`, and `failed`. A recipient only moves to a stronger status: `sent`, then `delivered`, then `bounced`, then `complained`. A `delivered` notification does not replace `bounced` or `complained`, and a `bounced` notification does not replace `complained`. A recipient with the status `bounced` has a `bounceType`. The SMTP provider gives no delivery notification, so its recipients stay `sent` (see [Providers](providers.md)).
 
 ### Who reads a message
 

@@ -40,6 +40,7 @@ func TestMain(m *testing.M) {
 	env = e
 	code := m.Run()
 	env.Close()
+	closeMiniStack()
 	os.Exit(code)
 }
 

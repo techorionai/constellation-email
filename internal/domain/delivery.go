@@ -57,9 +57,11 @@ const (
 // notification makes.
 const SourceProviderNotification = "provider_notification"
 
-// Audit data of a provider notification that changes data.
+// Audit data of a provider notification that changes data. The audit writer of
+// platform-go permits only letters, digits, and underscores in an action part,
+// so the action has an underscore where the contract text has a hyphen.
 const (
-	ActionProviderNotificationReceive = "email:provider-notification:receive"
+	ActionProviderNotificationReceive = "email:provider_notification:receive"
 )
 
 // recipientRank orders the states that a delivery notification sets. A later

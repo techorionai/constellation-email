@@ -436,3 +436,11 @@ func (d *Decoder) confirm(ctx context.Context, e envelope, region string) error 
 	d.log.InfoContext(ctx, "an SNS subscription is confirmed", "topic", e.TopicARN)
 	return nil
 }
+
+// CachedCertificates returns the number of certificates in the cache. A test
+// uses it to check the limit of the cache.
+func (d *Decoder) CachedCertificates() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.cache)
+}
