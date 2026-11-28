@@ -60,3 +60,34 @@ func Suppression(s domain.Suppression) (gen.Suppression, error) {
 	}
 	return out, nil
 }
+
+// Message maps a message to the type of the contract. It has the metadata and the
+// status of each recipient. It has no subject, no text, no HTML, and no template
+// variables. A recipient has no bounce type, because this version gets no
+// delivery notification.
+func Message(m domain.Message) (gen.Message, error) {
+	id, err := parseID("message", string(m.ID))
+	if err != nil {
+		return gen.Message{}, err
+	}
+	recipients := make([]gen.MessageRecipient, 0, len(m.Recipients))
+	for _, r := range m.Recipients {
+		recipients = append(recipients, gen.MessageRecipient{
+			Address: string(r.Address), Kind: gen.RecipientKind(r.Kind), Status: gen.RecipientStatus(r.State),
+		})
+	}
+	out := gen.Message{
+		Attempts:  int32(m.Attempts), //nolint:gosec // The attempts are a small number.
+		CreatedAt: m.CreatedAt, From: string(m.From), Id: id, Recipients: recipients, SendAt: m.SendAt,
+		SenderApp: m.SenderApp, SentAt: m.SentAt, Status: gen.MessageStatus(m.State), UpdatedAt: m.UpdatedAt,
+	}
+	if m.FailureCode != "" {
+		code := gen.EmailFailureCode(m.FailureCode)
+		out.FailureCode = &code
+	}
+	if m.TemplateKey != "" {
+		key := m.TemplateKey
+		out.TemplateKey = &key
+	}
+	return out, nil
+}

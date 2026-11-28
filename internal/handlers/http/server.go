@@ -43,9 +43,6 @@ const (
 	// CodeContentTooLarge is the code of the 413 Problem of a body that is too
 	// large.
 	CodeContentTooLarge = "content_too_large"
-	// CodeNotImplemented is the code of the temporary 501 Problem of the message
-	// operations.
-	CodeNotImplemented = "not_implemented"
 )
 
 // Cache headers of each response (contract decision D16).
@@ -148,6 +145,10 @@ type Deps struct {
 	DeleteSuppression executor.Executor[commands.DeleteSuppression]
 	ListSuppressions  executor.ExecutorWithReturn[queries.ListSuppressions, queries.ListSuppressionsResult]
 	LookupSuppression executor.ExecutorWithReturn[queries.LookupSuppression, domain.Suppression]
+
+	SendMessage  executor.ExecutorWithReturn[commands.SendMessage, domain.Message]
+	GetMessage   executor.ExecutorWithReturn[queries.GetMessage, domain.Message]
+	ListMessages executor.ExecutorWithReturn[queries.ListMessages, queries.ListMessagesResult]
 
 	// Verifier checks the bearer token of each /v1 request. Scopes gives the
 	// scopes of each /v1 operation. Without them, each /v1 request fails with

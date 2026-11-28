@@ -22,6 +22,11 @@ func setRequired(t *testing.T) {
 	t.Setenv("EMAIL_CLIENT__ISSUER", "https://id.example.com")
 	t.Setenv("EMAIL_IDENTITY__URL", "https://id.example.com")
 	t.Setenv("EMAIL_EVENTS__URL", "https://events.example.com")
+	t.Setenv("EMAIL_DATABASE__MAX_CONNS", "14")
+	t.Setenv("EMAIL_PROVIDER", "smtp")
+	t.Setenv("EMAIL_SMTP__HOST", "mail.example.com")
+	t.Setenv("EMAIL_SECRETS__MASTER_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	t.Setenv("EMAIL_SECRETS__MASTER_KEY_ID", "k1")
 }
 
 // U7: a bad value gives an error that names the variable. The audience is

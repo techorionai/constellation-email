@@ -4,6 +4,8 @@
 //
 //	email               Start the server.
 //	email healthcheck   Exit 0 if /readyz of the admin port is 200.
+//	email secrets put <name>      Store a secret. The value is on the standard input.
+//	email secrets delete <name>   Delete a secret.
 package main
 
 import (
@@ -38,6 +40,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "healthcheck":
 		return runHealthcheck(stdout, stderr)
+	case "secrets":
+		return runSecrets(args[1:], os.Stdin, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2
@@ -50,6 +54,10 @@ func serve(stderr io.Writer) int {
 
 	cfg, err := config.Load()
 	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "config error: %v\n", err)
+		return 1
+	}
+	if err := services.ValidateConfig(cfg); err != nil {
 		_, _ = fmt.Fprintf(stderr, "config error: %v\n", err)
 		return 1
 	}

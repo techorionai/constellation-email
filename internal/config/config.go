@@ -21,6 +21,7 @@ import (
 	platformconfig "github.com/techorionai/constellation-platform-go/config"
 	"github.com/techorionai/constellation-platform-go/health"
 	"github.com/techorionai/constellation-platform-go/retention"
+	"github.com/techorionai/constellation-platform-go/secrets"
 )
 
 // Prefix is the prefix of all environment variables of the service.
@@ -54,6 +55,9 @@ const (
 	// DefaultAuditRetentionPeriod is the default period of the audit outbox
 	// and of the audit stream.
 	DefaultAuditRetentionPeriod = 7 * 24 * time.Hour
+	// DefaultMessageRetentionPeriod is the default period of the messages and of
+	// the idempotency keys (VISION section 15).
+	DefaultMessageRetentionPeriod = 24 * time.Hour
 )
 
 // HTTP is the config of the public listener.
@@ -76,10 +80,12 @@ func (h HTTP) TrustedProxyPrefixes() ([]netip.Prefix, error) {
 // Retention is the config of the retention jobs. A job with no period uses the
 // default period of its kind.
 type Retention struct {
-	Outbox      retention.Config `envPrefix:"OUTBOX__"`
-	EventStream retention.Config `envPrefix:"EVENT_STREAM__"`
-	AuditOutbox retention.Config `envPrefix:"AUDIT_OUTBOX__"`
-	AuditStream retention.Config `envPrefix:"AUDIT_STREAM__"`
+	Outbox          retention.Config `envPrefix:"OUTBOX__"`
+	EventStream     retention.Config `envPrefix:"EVENT_STREAM__"`
+	AuditOutbox     retention.Config `envPrefix:"AUDIT_OUTBOX__"`
+	AuditStream     retention.Config `envPrefix:"AUDIT_STREAM__"`
+	Messages        retention.Config `envPrefix:"MESSAGES__"`
+	IdempotencyKeys retention.Config `envPrefix:"IDEMPOTENCY_KEYS__"`
 }
 
 // Audit is the config of the audit entries.
@@ -170,6 +176,10 @@ type Config struct {
 	Events    events.Config     `envPrefix:"EVENTS__"`
 	Audit     Audit             `envPrefix:"AUDIT__"`
 	Retention Retention         `envPrefix:"RETENTION__"`
+	Provider  string            `env:"PROVIDER,required"`
+	SMTP      SMTP              `envPrefix:"SMTP__"`
+	Secrets   secrets.Config    `envPrefix:"SECRETS__"`
+	Worker    Worker            `envPrefix:"WORKER__"`
 }
 
 // Load reads the environment and checks the values.
@@ -190,8 +200,14 @@ func (c Config) Validate() error {
 	if _, err := c.HTTP.TrustedProxyPrefixes(); err != nil {
 		errs = append(errs, fmt.Errorf("%sHTTP__TRUSTED_PROXIES: %w", Prefix, err))
 	}
-	if c.Database.MaxConns < MinMaxConns {
+	if need := MinMaxConns + c.Worker.Concurrency; c.Worker.Concurrency >= MinConcurrency && int(c.Database.MaxConns) < need {
+		errs = append(errs, fmt.Errorf("%sDATABASE__MAX_CONNS: must be %d or more (%d plus the number of send workers)", Prefix, need, MinMaxConns))
+	} else if c.Database.MaxConns < MinMaxConns {
 		errs = append(errs, fmt.Errorf("%sDATABASE__MAX_CONNS: must be %d or more", Prefix, MinMaxConns))
+	}
+	errs = append(errs, c.Worker.validate()...)
+	if c.Worker.MaxAge >= MinMaxAge && c.Worker.MaxAge >= c.MessageRetentionPeriod() {
+		errs = append(errs, fmt.Errorf("%sWORKER__MAX_AGE: must be less than %sRETENTION__MESSAGES__PERIOD (%s)", Prefix, Prefix, c.MessageRetentionPeriod()))
 	}
 	if c.Audit.RefusedLimitPerMinute < 1 || c.Audit.RefusedLimitPerMinute > MaxRefusedLimitPerMinute {
 		errs = append(errs, fmt.Errorf("%sAUDIT__REFUSED_LIMIT_PER_MINUTE: must be from 1 to %d", Prefix, MaxRefusedLimitPerMinute))
@@ -207,10 +223,111 @@ func (c Config) Validate() error {
 		{"EVENT_STREAM", c.Retention.EventStream},
 		{"AUDIT_OUTBOX", c.Retention.AuditOutbox},
 		{"AUDIT_STREAM", c.Retention.AuditStream},
+		{"MESSAGES", c.Retention.Messages},
+		{"IDEMPOTENCY_KEYS", c.Retention.IdempotencyKeys},
 	} {
 		if err := j.cfg.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("%sRETENTION__%s__*: %w", Prefix, j.name, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// SMTP is the config of the SMTP provider. The service reads it only when
+// EMAIL_PROVIDER is smtp.
+type SMTP struct {
+	Host string `env:"HOST"`
+	Port int    `env:"PORT" envDefault:"587"`
+	// TLS is starttls, implicit, or none. The value none needs AllowInsecure.
+	TLS           string `env:"TLS" envDefault:"starttls"`
+	AllowInsecure bool   `env:"ALLOW_INSECURE" envDefault:"false"`
+	// Username is empty for no authentication.
+	Username string `env:"USERNAME"`
+	// PasswordSecret is the name of the secret with the password.
+	PasswordSecret  string        `env:"PASSWORD_SECRET" envDefault:"smtp/password"`
+	HeloName        string        `env:"HELO_NAME"`
+	CAFile          string        `env:"CA_FILE"`
+	Timeout         time.Duration `env:"TIMEOUT" envDefault:"30s"`
+	MaxMessageBytes int           `env:"MAX_MESSAGE_BYTES" envDefault:"10485760"`
+}
+
+// WorkerRetry is the retry rule of the send worker.
+type WorkerRetry struct {
+	Base     time.Duration `env:"BASE" envDefault:"30s"`
+	Max      time.Duration `env:"MAX" envDefault:"30m"`
+	Attempts int           `env:"ATTEMPTS" envDefault:"8"`
+}
+
+// Worker is the config of the send workers.
+type Worker struct {
+	Concurrency       int           `env:"CONCURRENCY" envDefault:"4"`
+	PollInterval      time.Duration `env:"POLL_INTERVAL" envDefault:"1s"`
+	Lease             time.Duration `env:"LEASE" envDefault:"2m"`
+	ReconcileInterval time.Duration `env:"RECONCILE_INTERVAL" envDefault:"1m"`
+	MaxAge            time.Duration `env:"MAX_AGE" envDefault:"12h"`
+	Retry             WorkerRetry   `envPrefix:"RETRY__"`
+}
+
+// Limits of the worker config.
+const (
+	MinConcurrency = 1
+	MaxConcurrency = 64
+	MinMaxAge      = time.Hour
+	MaxAttempts    = 20
+	// LeaseMargin is the time that the lease has to be longer than the time
+	// limit of a provider call.
+	LeaseMargin = 30 * time.Second
+)
+
+// MessageRetentionPeriod returns the period of the retention job of the
+// messages.
+func (c Config) MessageRetentionPeriod() time.Duration {
+	if p := c.Retention.Messages.Period; p > 0 {
+		return p
+	}
+	return DefaultMessageRetentionPeriod
+}
+
+func (w Worker) validate() []error {
+	var errs []error
+	bad := func(name, rule string) { errs = append(errs, fmt.Errorf("%sWORKER__%s: %s", Prefix, name, rule)) }
+	if w.Concurrency < MinConcurrency || w.Concurrency > MaxConcurrency {
+		bad("CONCURRENCY", fmt.Sprintf("must be from %d to %d", MinConcurrency, MaxConcurrency))
+	}
+	if w.PollInterval < 10*time.Millisecond || w.PollInterval > time.Minute {
+		bad("POLL_INTERVAL", "must be from 10ms to 1m")
+	}
+	if w.ReconcileInterval < time.Second || w.ReconcileInterval > time.Hour {
+		bad("RECONCILE_INTERVAL", "must be from 1s to 1h")
+	}
+	if w.Lease < time.Second {
+		bad("LEASE", "must be 1s or more")
+	}
+	if w.MaxAge < MinMaxAge {
+		bad("MAX_AGE", "must be 1h or more")
+	}
+	if w.Retry.Base <= 0 || w.Retry.Max < w.Retry.Base {
+		errs = append(errs, fmt.Errorf("%sWORKER__RETRY__BASE and %sWORKER__RETRY__MAX: base must be more than 0 and max must not be less than base", Prefix, Prefix))
+	}
+	if w.Retry.Attempts < 1 || w.Retry.Attempts > MaxAttempts {
+		bad("RETRY__ATTEMPTS", fmt.Sprintf("must be from 1 to %d", MaxAttempts))
+	}
+	return errs
+}
+
+// SecretsCLI is the config of the secrets subcommands of the binary. The
+// subcommands need the database and the master keys only.
+type SecretsCLI struct {
+	LogLevel slog.Level      `env:"LOG_LEVEL" envDefault:"INFO"`
+	Database clientpg.Config `envPrefix:"DATABASE__"`
+	Secrets  secrets.Config  `envPrefix:"SECRETS__"`
+}
+
+// LoadSecretsCLI reads the environment for the secrets subcommands.
+func LoadSecretsCLI() (SecretsCLI, error) {
+	var cfg SecretsCLI
+	if err := platformconfig.Load(Prefix, &cfg); err != nil {
+		return SecretsCLI{}, err
+	}
+	return cfg, nil
 }
