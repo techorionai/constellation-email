@@ -77,6 +77,7 @@ var clientSpecs = []Client{
 	{ID: "admin-svc", App: "admin", Roles: []string{"email:admin"}},
 	{ID: "sender-svc", App: "sender", Roles: []string{"email:sender"}},
 	{ID: "viewer-svc", App: "viewer", Roles: []string{"email:viewer"}},
+	{ID: "other-svc", App: "other", Roles: []string{"email:sender"}},
 	{ID: "reader-svc", App: "reader", Roles: []string{"events:reader"}},
 	{ID: "noroles-svc", App: "noroles"},
 }
@@ -84,11 +85,14 @@ var clientSpecs = []Client{
 // Env holds the containers and the identity fixture. Many servers can share one
 // Env.
 type Env struct {
-	Network   *testcontainers.DockerNetwork
-	PG        *tcpostgres.PostgresContainer
-	VK        *tcvalkey.ValkeyContainer
-	Identity  testcontainers.Container
-	Events    testcontainers.Container
+	Network  *testcontainers.DockerNetwork
+	PG       *tcpostgres.PostgresContainer
+	VK       *tcvalkey.ValkeyContainer
+	Identity testcontainers.Container
+	Events   testcontainers.Container
+	// Mailpit is the SMTP test server of the provider. It accepts recipients of
+	// the domain example.test only.
+	Mailpit   *Mailpit
 	IssuerURL string
 	// EventsURL is the URL of the events container for the test process.
 	EventsURL string
@@ -244,6 +248,9 @@ func NewEnv(ctx context.Context) (_ *Env, err error) {
 	if err := e.startEvents(ctx); err != nil {
 		return nil, err
 	}
+	if e.Mailpit, err = NewMailpit(ctx, MailpitOptions{AllowedRecipients: MailpitAllowedRecipients}); err != nil {
+		return nil, err
+	}
 	return e, nil
 }
 
@@ -300,6 +307,9 @@ func (e *Env) startEvents(ctx context.Context) error {
 func (e *Env) Close() {
 	if e.pgAdmin != nil {
 		e.pgAdmin.Close()
+	}
+	if e.Mailpit != nil {
+		e.Mailpit.Close()
 	}
 	if e.Events != nil {
 		_ = testcontainers.TerminateContainer(e.Events)
@@ -455,6 +465,12 @@ func (e *Env) ValkeyAdmin(t testing.TB) valkeygo.Client {
 	return c
 }
 
+// ACLRule is the command rule of the Valkey user of the email service. It is the
+// rule of the deploy repository for a service in VALKEY_SCRIPTING_SERVICES: the
+// default rule minus the scripting commands, plus EVAL and EVALSHA. Valkey applies
+// the key rule ~email:* to the keys of a script.
+const ACLRule = "+@all -@admin -@dangerous -@scripting -function +eval +evalsha"
+
 // ACLSelectors returns the ACL selectors of the user of the email service as
 // separate texts, each in parentheses: the two stream selectors and the audit
 // producer selector of platform-go.
@@ -478,7 +494,7 @@ func (e *Env) NewValkeyACLUser(t testing.TB) (string, string) {
 	user := fmt.Sprintf("email_acl_%d_%d", time.Now().UnixNano(), n)
 	password := fmt.Sprintf("pw%d", time.Now().UnixNano())
 	args := []string{"ACL", "SETUSER", user, "on", ">" + password, "~email:*"}
-	args = append(args, strings.Fields(containers.ACLRule)...)
+	args = append(args, strings.Fields(ACLRule)...)
 	args = append(args, ACLSelectors()...)
 	admin := e.ValkeyAdmin(t)
 	if err := admin.Do(context.Background(), admin.B().Arbitrary(args[0]).Args(args[1:]...).Build()).Error(); err != nil {

@@ -126,3 +126,32 @@ func TestU1f_DomainAndPortsHaveNoTransitiveModules(t *testing.T) {
 		t.Error("the app layer must list its transitive modules")
 	}
 }
+
+// U15: the new ports and adapters. An application layer file that imports the
+// SMTP adapter, a domain file that imports a port, and a port file that imports
+// platform-go each fail. The real layers pass (U1 a).
+func TestU15_NewPortsAndAdapters(t *testing.T) {
+	for _, tc := range []struct {
+		name, pattern, dep string
+		layer              archtest.Layer
+	}{
+		{"an app file that imports the SMTP adapter", "appsmtp", archtest.Module + "/internal/adapters/smtp", archtest.App},
+		{"a domain file that imports a port", "domainport", archtest.Module + "/internal/ports/mailsender", archtest.Domain},
+		{"a port file that imports platform-go", "portplatform", "github.com/techorionai/constellation-platform-go/clients/valkey", archtest.Ports},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := archtest.LayerRule(root, tc.layer)
+			r.Own = append(append([]string{}, r.Own...), "internal/archtest/testdata")
+			// The domain layer must not see the ports, also if the fixture
+			// directory is on the list of the own packages.
+			v := mustCheck(t, []string{"./internal/archtest/testdata/" + tc.pattern}, r)
+			found := false
+			for _, x := range v {
+				found = found || x.Dependency == tc.dep
+			}
+			if !found {
+				t.Fatalf("no violation for %s: %+v", tc.dep, v)
+			}
+		})
+	}
+}
