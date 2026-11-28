@@ -5,11 +5,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/techorionai/constellation-platform-go/auth"
 	platformmock "github.com/techorionai/constellation-platform-go/resources/test/mock"
 
 	"github.com/techorionai/constellation-email/api/openapi"
+	"github.com/techorionai/constellation-email/internal/app/commands"
+	"github.com/techorionai/constellation-email/internal/domain"
 	httpapi "github.com/techorionai/constellation-email/internal/handlers/http"
 )
 
@@ -112,4 +117,59 @@ func TestU13_RouteClass(t *testing.T) {
 			t.Errorf("the error does not name %q: %v", want, err)
 		}
 	}
+}
+
+// R2: a request that the token check or the scope check refuses does not take a
+// slot of the template write limit. The slots are full, and the request gets
+// its 401 or 403 at once. The check runs before the semaphore and before the
+// body read.
+func TestR2_RefusedRequestDoesNotWaitForSlot(t *testing.T) {
+	release := make(chan struct{})
+	entered := make(chan struct{}, httpapi.MaxConcurrentTemplateWrites)
+	scopes := map[string][]string{"full": {"email:template:write"}, "none": {"email:template:read"}}
+	api := httpapi.New(httpapi.Deps{
+		CreateTemplate: exec[commands.CreateTemplate, domain.Template](func(context.Context, commands.CreateTemplate) (domain.Template, error) {
+			entered <- struct{}{}
+			<-release
+			return domain.Template{}, nil
+		}),
+		Verifier: &platformmock.Verifier{VerifyFunc: func(_ context.Context, token string) (auth.Principal, error) {
+			sc, ok := scopes[token]
+			if !ok {
+				return auth.Principal{}, auth.ErrInvalidToken
+			}
+			return auth.Principal{ID: "svc", Type: auth.PrincipalService, App: "helpdesk", Scopes: sc, ClientID: "svc"}, nil
+		}},
+		Scopes: mustTable(t),
+	})
+	h := api.Handler()
+	do := func(token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/templates",
+			strings.NewReader(`{"key":"k","subject":"s","text":"t"}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	var wg sync.WaitGroup
+	for range httpapi.MaxConcurrentTemplateWrites {
+		wg.Add(1)
+		go func() { defer wg.Done(); do("full") }()
+	}
+	for range httpapi.MaxConcurrentTemplateWrites {
+		<-entered
+	}
+	done := make(chan [2]int, 1)
+	go func() { done <- [2]int{do("bad").Code, do("none").Code} }()
+	select {
+	case got := <-done:
+		if got[0] != http.StatusUnauthorized || got[1] != http.StatusForbidden {
+			t.Errorf("status = %v, want 401 and 403", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("a refused request waited for a slot")
+	}
+	close(release)
+	wg.Wait()
 }

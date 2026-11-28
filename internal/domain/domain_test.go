@@ -116,10 +116,10 @@ func TestU9_TemplateRender(t *testing.T) {
 		t.Fatalf("render = %+v, %v", out, v)
 	}
 
-	if _, v := domain.RenderTemplate(tpl, map[string]string{}); v == nil || v.Code != domain.CodeTemplateVariablesInvalid || !hasField(v, "/variables/Name") {
+	if _, v := domain.RenderTemplate(tpl, map[string]string{}); v == nil || v.Code != domain.CodeTemplateVariablesInvalid || !hasField(v, "/template/variables/Name") {
 		t.Errorf("a missing required variable: %+v", v)
 	}
-	if _, v := domain.RenderTemplate(tpl, map[string]string{"Name": "Ann", "Other": "x"}); v == nil || v.Code != domain.CodeTemplateVariablesInvalid || !hasField(v, "/variables/Other") {
+	if _, v := domain.RenderTemplate(tpl, map[string]string{"Name": "Ann", "Other": "x"}); v == nil || v.Code != domain.CodeTemplateVariablesInvalid || !hasField(v, "/template/variables/Other") {
 		t.Errorf("an unknown variable: %+v", v)
 	}
 
@@ -368,14 +368,14 @@ func TestR12_UnknownVariablePointerIsEscaped(t *testing.T) {
 	if v == nil || v.Code != domain.CodeTemplateVariablesInvalid {
 		t.Fatalf("violation = %+v", v)
 	}
-	if !hasField(v, "/variables/a~1b~0c") {
+	if !hasField(v, "/template/variables/a~1b~0c") {
 		t.Errorf("the escaped pointer is missing: %+v", v.Fields)
 	}
 	for _, f := range v.Fields {
-		if strings.Contains(f.Field[len("/variables/"):], "/") || strings.Contains(f.Message, "a/b") {
+		if strings.Contains(f.Field[len("/template/variables/"):], "/") || strings.Contains(f.Message, "a/b") {
 			t.Errorf("an unescaped segment or an echoed name: %+v", f)
 		}
-		if len(f.Field) > len("/variables/")+64 {
+		if len(f.Field) > len("/template/variables/")+64 {
 			t.Errorf("the pointer is not cut: %d bytes", len(f.Field))
 		}
 		if strings.Contains(f.Message, "é") {

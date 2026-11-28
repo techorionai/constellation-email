@@ -47,7 +47,7 @@ The permission `email:message:read_all` lets a caller read the messages of all a
 | 404 | `template_not_found`, `sender_rule_not_found`, `suppression_not_found`, `message_not_found` | The resource does not exist. A message of another app gives `message_not_found` |
 | 409 | `template_key_taken`, `sender_rule_exists`, `suppression_exists` | The resource exists |
 | 409 | `idempotency_request_in_progress` | A request with the same `Idempotency-Key` did not finish. The response has `Retry-After: 1` |
-| 413 | `content_too_large` | The body is larger than 2 MiB (16 MiB for the template operations). A send also gives 413 if the built message, with the encoding and the headers, is larger than the limit of the provider (`MaxMessageBytes`) |
+| 413 | `content_too_large` | The body is larger than 2 MiB (16 MiB for the template create and update operations). A send also gives 413 if the built message, with the encoding and the headers, is larger than the limit of the provider (`MaxMessageBytes`) |
 | 422 | `validation_failed` | A field fails a check. The `errors` list names each field |
 | 422 | `sender_not_allowed` | The caller has no `app` claim, or no sender rule of its app allows `from` |
 | 422 | `template_not_found` | A template send names a key that does not exist |
@@ -56,6 +56,7 @@ The permission `email:message:read_all` lets a caller read the messages of all a
 | 422 | `template_syntax_invalid` | The template has a syntax error, a variable that is not in the list, or an action that is not permitted |
 | 429 | | Reserved. The service has no rate limiter, so no operation returns 429 |
 | 503 | `unavailable` | PostgreSQL is not available. The response has `Retry-After: 5` |
+| 503 | `service_unavailable` | A template create or update request waited for a free slot until its context ended. The server reads at most 4 of these requests at the same time. The response has `Retry-After: 1` |
 
 ## Templates
 

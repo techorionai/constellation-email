@@ -64,6 +64,7 @@ var fakeModules = []struct{ module, version, sub, pkg string }{
 	{"github.com/resend/resend-go/v2", "v2.0.0", "", "resend"},
 	{"gopkg.in/gomail.v2", "v2.0.0", "", "gomail"},
 	{"golang.org/x/text", "v0.0.0", "unicode/norm", "norm"},
+	{"github.com/valkey-io/valkey-go", "v1.0.0", "", "valkey"},
 	{"github.com/techorionai/constellation-platform-go", "v0.0.0", "clients/valkey", "valkey"},
 }
 
@@ -160,6 +161,14 @@ func TestU2_DepguardRules(t *testing.T) {
 		{
 			"an app file that imports a mail library", "internal/app/a/a.go",
 			"package a\n\nimport \"github.com/wneessen/go-mail\"\n\n// A is a constant.\nconst A = mail.A\n",
+		},
+		{
+			"a handler that imports a module that is not on the allow list and not on the deny list", "internal/handlers/http/h.go",
+			"package http\n\nimport \"github.com/valkey-io/valkey-go\"\n\n// H is a constant.\nconst H = valkey.A\n",
+		},
+		{
+			"a handler that imports a golang.org/x module", "internal/handlers/http/h.go",
+			"package http\n\nimport \"golang.org/x/text/unicode/norm\"\n\n// H is a constant.\nconst H = norm.A\n",
 		},
 		{
 			"a handler that imports an adapter", "internal/handlers/http/h.go",

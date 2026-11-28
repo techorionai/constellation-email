@@ -1,6 +1,7 @@
 package archtest
 
 import (
+	"sort"
 	"strings"
 	"testing"
 )
@@ -16,17 +17,21 @@ func TestR15_EachForbiddenPrefixIsRefusedInEachLayer(t *testing.T) {
 		"app":      LayerRule("../..", App),
 		"handlers": HandlersRule("../.."),
 	}
-	for _, name := range []string{
-		"github.com/sendgrid/", "github.com/mailgun/", "github.com/keighl/postmark",
-		"github.com/resend/", "gopkg.in/gomail.v2", "gopkg.in/mail.v2",
-	} {
-		found := false
-		for _, f := range Forbidden {
-			found = found || f == name
-		}
-		if !found {
-			t.Errorf("forbidden.go does not have the prefix %q", name)
-		}
+	// The expected list is written out in full. A person who removes a prefix
+	// from forbidden.go and from .golangci.yml must also change this list.
+	want := []string{
+		"github.com/aws/", "net/smtp", "github.com/wneessen/go-mail", "github.com/emersion/",
+		"github.com/jordan-wright/email", "github.com/sendgrid/", "github.com/mailgun/",
+		"github.com/keighl/postmark", "github.com/mrz1836/postmark", "github.com/resend/",
+		"github.com/resendlabs/", "gopkg.in/gomail.v2", "gopkg.in/mail.v2", "github.com/go-gomail/",
+		"github.com/go-mail/mail", "github.com/xhit/go-simple-mail", "github.com/mailjet/",
+		"github.com/getbrevo/", "github.com/mailersend/", "github.com/sparkpost/",
+	}
+	got := append([]string{}, Forbidden...)
+	sort.Strings(got)
+	sort.Strings(want)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("forbidden.go has\n%v\nwant\n%v", got, want)
 	}
 	for layer, r := range rules {
 		for _, prefix := range Forbidden {

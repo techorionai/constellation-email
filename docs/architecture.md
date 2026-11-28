@@ -24,16 +24,15 @@ The email domain does not depend on a mail provider. The provider is an adapter 
 The rule:
 
 - `internal/domain`, `internal/ports`, `internal/app`, and `internal/handlers` do not import a provider SDK or a mail protocol library.
-- The domain, the ports, and the application layer have an allow list. The allow list of the domain is the standard library except `net/smtp`. The allow list of the ports adds the own `internal/domain` and `internal/common` packages. The allow list of the application layer adds the own `internal/ports` and `internal/app` packages, `github.com/techorionai/constellation-platform-go`, `go.opentelemetry.io/otel`, and `github.com/google/uuid`.
-- The handlers have a deny list, because their dependency tree is large.
-- All 4 layers deny each prefix of the forbidden list in `internal/archtest/forbidden.go`: `github.com/aws/`, `net/smtp`, `github.com/wneessen/go-mail`, `github.com/emersion/`, and `github.com/jordan-wright/email`.
+- The domain, the ports, the application layer, and the handlers have an allow list. The allow list of the domain is the standard library except `net/smtp`. The allow list of the ports adds the own `internal/domain` and `internal/common` packages. The allow list of the application layer adds the own `internal/ports` and `internal/app` packages, `github.com/techorionai/constellation-platform-go`, `go.opentelemetry.io/otel`, and `github.com/google/uuid`. The allow list of the handlers is the list of the application layer, the own `internal/handlers` package, `github.com/oapi-codegen/runtime`, and `gopkg.in/yaml.v3`. The own `internal/adapters` and `internal/services` packages are not on it.
+- All 4 layers also deny each prefix of the forbidden list in `internal/archtest/forbidden.go`: `github.com/aws/`, `net/smtp`, `github.com/wneessen/go-mail`, `github.com/emersion/`, and `github.com/jordan-wright/email`.
 - Only `internal/adapters/<provider>/` and `internal/services/` can import a provider SDK.
 
-An allow list refuses a new SDK that is not in the forbidden list, for example `github.com/sendgrid/`, in the domain, the ports, and the application layer.
+An allow list refuses a new SDK that is not in the forbidden list, for example `github.com/sendgrid/`, in the domain, the ports, the application layer, and the handlers.
 
 Two checks enforce the rule:
 
-1. The depguard rules in `.golangci.yml`. The rules `domain`, `ports`, and `app` use `list-mode: strict` with the allow list. Each of the 4 rules has a deny entry for each forbidden prefix. depguard checks direct imports only. The test of `resources/test/lint` (U2) shows that the rules refuse an import of `net/smtp` in the domain, an import of the AWS SES SDK in a port, an import of a module that is not on the allow list, an import of a mail library in the application layer, and an import of an adapter in a handler.
+1. The depguard rules in `.golangci.yml`. The rules `domain`, `ports`, `app`, and `handlers` use `list-mode: strict` with the allow list. Each of the 4 rules has a deny entry for each forbidden prefix. depguard checks direct imports only. The test of `resources/test/lint` (U2) shows that the rules refuse an import of `net/smtp` in the domain, an import of the AWS SES SDK in a port, an import of a module that is not on the allow list, an import of a mail library in the application layer, and an import of an adapter in a handler.
 2. The Go test in `internal/archtest`. It runs `go list -deps -json` and compares each dependency, also an indirect dependency, with the rule. A port that imports a helper package that imports the AWS SDK fails this test. The failure message names the package, the dependency, and the import chain.
 
 The test `lists_test.go` compares the lists of `internal/archtest` with `.golangci.yml`, so the two checks use the same lists.
@@ -66,7 +65,7 @@ The store ports take domain values only. `messages.Store.WriteResult` writes a `
 
 ### Add a module to the allow list
 
-A person adds a module to `internal/archtest/allowed.go` and to the rule `app` of `.golangci.yml` only if the module is not a provider SDK and not a mail library. The reviewer of the change checks this. Only the app layer has the list `Transitive`. It has the exact modules that `go list -deps ./internal/app/...` shows. The domain and the ports have no module and no `Transitive` list, so a `golang.org/x` import there fails the `go list` test and depguard.
+A person adds a module to `internal/archtest/allowed.go` and to the rule `app` of `.golangci.yml` only if the module is not a provider SDK and not a mail library. The reviewer of the change checks this. A new module for the handlers goes in the `Handlers` list and in the rule `handlers`. The app layer and the handlers have the list `Transitive`. It has the exact modules that `go list -deps ./internal/app/...` shows. The handlers add `github.com/apapsch/go-jsonmerge`. The domain and the ports have no module and no `Transitive` list, so a `golang.org/x` import there fails the `go list` test and depguard.
 
 ## Startup order
 

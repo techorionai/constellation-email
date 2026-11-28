@@ -60,7 +60,7 @@ func RenderTemplate(t Template, vars map[string]string) (Rendered, *Violation) {
 		case ok:
 			data[v.Name] = val
 		case v.Required:
-			errs = append(errs, FieldError{Field: "/variables/" + v.Name, Code: CodeRequired, Message: "The variable " + v.Name + " is required."})
+			errs = append(errs, FieldError{Field: "/template/variables/" + pointerSegment(v.Name), Code: CodeRequired, Message: "The variable " + v.Name + " is required."})
 		default:
 			data[v.Name] = ""
 		}
@@ -73,7 +73,7 @@ func RenderTemplate(t Template, vars map[string]string) (Rendered, *Violation) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		errs = append(errs, FieldError{Field: "/variables/" + pointerSegment(name), Code: CodeUnknown, Message: "The template has no variable with this name."})
+		errs = append(errs, FieldError{Field: "/template/variables/" + pointerSegment(name), Code: CodeUnknown, Message: "The template has no variable with this name."})
 	}
 	if v := newViolation(CodeTemplateVariablesInvalid, errs); v != nil {
 		return Rendered{}, v
