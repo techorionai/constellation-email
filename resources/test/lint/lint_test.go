@@ -60,6 +60,7 @@ var fakeModules = []struct{ module, version, sub, pkg string }{
 	{"github.com/wneessen/go-mail", "v0.0.0", "", "mail"},
 	{"github.com/sendgrid/sendgrid-go", "v0.0.0", "", "sendgrid"},
 	{"golang.org/x/text", "v0.0.0", "unicode/norm", "norm"},
+	{"github.com/techorionai/constellation-platform-go", "v0.0.0", "clients/valkey", "valkey"},
 }
 
 // layout writes a module with a clean layout: one file in each layer.
@@ -87,6 +88,9 @@ func layout(t *testing.T) string {
 	write(t, filepath.Join(dir, "internal/app/a/a.go"),
 		"package a\n\nimport (\n\t\""+module+"/internal/domain\"\n\t\""+module+"/internal/ports/p\"\n)\n\n// A is a constant.\nconst A = domain.D + p.P\n")
 	write(t, filepath.Join(dir, "internal/adapters/postgres/p.go"), "package postgres\n\n// B is a constant.\nconst B = 1\n")
+	write(t, filepath.Join(dir, "internal/adapters/smtp/s.go"), "package smtp\n\n// S is a constant.\nconst S = 1\n")
+	write(t, filepath.Join(dir, "internal/ports/mailsender/m.go"),
+		"package mailsender\n\n// M is a constant.\nconst M = 1\n")
 	write(t, filepath.Join(dir, "internal/handlers/http/h.go"),
 		"package http\n\nimport \""+module+"/internal/app/a\"\n\n// H is a constant.\nconst H = a.A\n")
 	return dir
@@ -136,6 +140,22 @@ func TestU2_DepguardRules(t *testing.T) {
 		{
 			"a handler that imports an adapter", "internal/handlers/http/h.go",
 			"package http\n\nimport \"" + module + "/internal/adapters/postgres\"\n\n// H is a constant.\nconst H = postgres.B\n",
+		},
+		{
+			"an app file that imports the SMTP adapter", "internal/app/a/a.go",
+			"package a\n\nimport \"" + module + "/internal/adapters/smtp\"\n\n// A is a constant.\nconst A = smtp.S\n",
+		},
+		{
+			"a domain file that imports a port", "internal/domain/d.go",
+			"package domain\n\nimport \"" + module + "/internal/ports/mailsender\"\n\n// D is a constant.\nconst D = mailsender.M\n",
+		},
+		{
+			"a port that imports platform-go", "internal/ports/p/p.go",
+			"package p\n\nimport \"github.com/techorionai/constellation-platform-go/clients/valkey\"\n\n// P is a constant.\nconst P = valkey.A\n",
+		},
+		{
+			"an adapter that imports another adapter", "internal/adapters/smtp/s.go",
+			"package smtp\n\nimport \"" + module + "/internal/adapters/postgres\"\n\n// S is a constant.\nconst S = postgres.B\n",
 		},
 		{
 			"an adapter that imports the application layer", "internal/adapters/postgres/p.go",

@@ -37,6 +37,8 @@ import (
 	"github.com/techorionai/constellation-platform-go/requestid"
 	"github.com/techorionai/constellation-platform-go/retention"
 	retentionpg "github.com/techorionai/constellation-platform-go/retention/postgres"
+	"github.com/techorionai/constellation-platform-go/secrets"
+	secretspg "github.com/techorionai/constellation-platform-go/secrets/postgres"
 	"github.com/techorionai/constellation-platform-go/streams"
 	streamsvk "github.com/techorionai/constellation-platform-go/streams/valkey"
 	txpg "github.com/techorionai/constellation-platform-go/transaction/postgres"
@@ -44,11 +46,16 @@ import (
 
 	"github.com/techorionai/constellation-email/api/openapi"
 	"github.com/techorionai/constellation-email/internal/adapters/postgres"
+	"github.com/techorionai/constellation-email/internal/adapters/valkeyqueue"
 	"github.com/techorionai/constellation-email/internal/app/commands"
 	"github.com/techorionai/constellation-email/internal/app/queries"
+	"github.com/techorionai/constellation-email/internal/app/worker"
 	apperrors "github.com/techorionai/constellation-email/internal/common/errors"
 	"github.com/techorionai/constellation-email/internal/config"
+	"github.com/techorionai/constellation-email/internal/domain"
 	httpapi "github.com/techorionai/constellation-email/internal/handlers/http"
+	"github.com/techorionai/constellation-email/internal/ports/messages"
+	"github.com/techorionai/constellation-email/internal/ports/sendqueue"
 	"github.com/techorionai/constellation-email/migrations"
 )
 
@@ -60,6 +67,7 @@ type options struct {
 	log        *slog.Logger
 	clock      func() time.Time
 	testRoutes map[string]http.Handler
+	afterSend  func(domain.MessageID) bool
 }
 
 // Option changes the composition. The options are for tests. Production code
@@ -71,6 +79,11 @@ func WithLogger(l *slog.Logger) Option { return func(o *options) { o.log = l } }
 
 // WithClock sets the clock of the commands.
 func WithClock(now func() time.Time) Option { return func(o *options) { o.clock = now } }
+
+// WithAfterSend sets a hook that runs after each provider call and before the write
+// of the result. If the hook returns true, the worker stops the message there, as
+// after a crash. Tests use it. Production code does not.
+func WithAfterSend(f func(domain.MessageID) bool) Option { return func(o *options) { o.afterSend = f } }
 
 // WithTestRoute adds a route for tests. The route runs inside the cache headers
 // and the panic recovery of the public server. Production code does not use it.
@@ -110,9 +123,11 @@ type App struct {
 	stopPublishers context.CancelFunc
 	publisherWG    sync.WaitGroup
 
-	// stopBackground stops the two relays and the retention runner.
+	// stopBackground stops the two relays, the retention runner, and the send
+	// workers.
 	stopBackground context.CancelFunc
 	backgroundWG   sync.WaitGroup
+	backgroundCtx  context.Context
 
 	serveWG   sync.WaitGroup
 	closeOnce sync.Once
@@ -156,7 +171,11 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 		}
 	}()
 
-	// 1. The checks of the embedded files stop the start before any connection.
+	// 1. The checks of the config and of the embedded files stop the start before
+	// any connection.
+	if err := ValidateConfig(cfg); err != nil {
+		return nil, err
+	}
 	scopes, err := httpapi.NewScopeTable(openapi.Spec)
 	if err != nil {
 		return nil, err
@@ -246,15 +265,69 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	}
 	migrated.Store(true)
 
-	// 4. Start the two relays and the retention runner. They read the outbox
-	// tables, thus they start after the migrations.
-	// The admin resources write no events (decision D8), so only the audit relay
-	// gets a notice after a commit. The event relay runs for the events of the
-	// next issue.
-	_, auditRelay, err := a.startBackground(ctx)
+	// 4. Make the audit writer, the stores, the queue, and the provider. Then start
+	// the two relays, the retention runner, and the send workers. They read the
+	// outbox tables and the message tables, thus they start after the migrations.
+	auditWriter, err := audit.New(auditpg.NewInserter(), audit.Config{App: appName, ClientID: cfg.Client.ID})
+	if err != nil {
+		return nil, fmt.Errorf("make the audit writer: %w", err)
+	}
+	tx := txpg.NewTransactor(a.db.Pool)
+	eventsRelay, auditRelay, err := a.newRelays()
 	if err != nil {
 		return nil, err
 	}
+	eventWriter, err := outboxpg.NewWriter(a.db.Pool, outbox.Config{App: appName, Types: reg.Types()})
+	if err != nil {
+		return nil, fmt.Errorf("make the event writer: %w", err)
+	}
+	ring, err := secrets.NewKeyRing(cfg.Secrets)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: %w", err)
+	}
+	sender, err := providers[cfg.Provider].build(ctx, cfg, secrets.NewService(ring, secretspg.NewRepository(a.db.Pool)))
+	if err != nil {
+		return nil, fmt.Errorf("make the provider %q: %w", cfg.Provider, err)
+	}
+	if err := CheckProviderLimits(sender.Capabilities()); err != nil {
+		return nil, err
+	}
+	messageStore, err := postgres.NewMessages(postgres.MessagesDeps{
+		Pool: a.db.Pool, Tx: tx, Events: eventWriter, Audit: auditWriter, Actor: outbox.ServiceActor(cfg.Client.ID),
+		NotifyEvents: eventsRelay.Notify, NotifyAudit: auditRelay.Notify,
+	})
+	if err != nil {
+		return nil, err
+	}
+	idempotencyStore := postgres.NewIdempotency(a.db.Pool)
+	queue, err := valkeyqueue.New(a.kv.Raw, a.kv.Keys.Key("sendq"))
+	if err != nil {
+		return nil, err
+	}
+	templateRepo := postgres.NewTemplates(a.db.Pool)
+	ruleRepo := postgres.NewSenderRules(a.db.Pool)
+	suppressionRepo := postgres.NewSuppressions(a.db.Pool)
+	sendWorker, err := worker.New(worker.Deps{
+		Messages: messageStore, Suppressions: suppressionRepo, Rules: ruleRepo, Queue: queue, Sender: sender, Tx: tx,
+		Provider: cfg.Provider, Policy: retryPolicy(cfg.Worker),
+		Concurrency: cfg.Worker.Concurrency, PollInterval: cfg.Worker.PollInterval, Lease: cfg.Worker.Lease,
+		ReconcileInterval: cfg.Worker.ReconcileInterval, Log: log, Now: o.clock, AfterSend: o.afterSend,
+	})
+	if err != nil {
+		return nil, err
+	}
+	extraJobs, err := a.messageJobs(messageStore, queue)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.startBackground(ctx, eventsRelay, auditRelay, extraJobs); err != nil {
+		return nil, err
+	}
+	a.backgroundWG.Add(1)
+	go func() {
+		defer a.backgroundWG.Done()
+		sendWorker.Run(a.backgroundCtx)
+	}()
 
 	// 5. Publish the manifest and the event types in the background. A producer
 	// gets a token for the audience events only after the registration.
@@ -276,11 +349,6 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 
 	// 6. Make the audit writer, the commands, and the queries, and start the public
 	// server.
-	auditWriter, err := audit.New(auditpg.NewInserter(), audit.Config{App: appName, ClientID: cfg.Client.ID})
-	if err != nil {
-		return nil, fmt.Errorf("make the audit writer: %w", err)
-	}
-	tx := txpg.NewTransactor(a.db.Pool)
 	refusals, err := commands.NewRefusals(commands.RefusalsDeps{
 		Tx: tx, Writer: auditWriter, Limiter: commands.NewRefusedLimiter(cfg.Audit.RefusedLimitPerMinute, nil),
 		NotifyAudit: auditRelay.Notify, Log: log, Now: o.clock,
@@ -291,9 +359,6 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	base := commands.Base{
 		Tx: tx, Audit: auditWriter, Refusals: refusals, NotifyAudit: auditRelay.Notify, Log: log, Now: o.clock,
 	}
-	templateRepo := postgres.NewTemplates(a.db.Pool)
-	ruleRepo := postgres.NewSenderRules(a.db.Pool)
-	suppressionRepo := postgres.NewSuppressions(a.db.Pool)
 	templateDeps := commands.TemplateDeps{Base: base, Repo: templateRepo}
 	ruleDeps := commands.SenderRuleDeps{Base: base, Repo: ruleRepo}
 	suppressionDeps := commands.SuppressionDeps{Base: base, Repo: suppressionRepo}
@@ -325,6 +390,14 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	if err != nil {
 		return nil, err
 	}
+	sendMessage, err := commands.NewSendMessage(commands.SendMessageDeps{
+		Base: base, Messages: messageStore, Idempotency: idempotencyStore, Templates: templateRepo, Rules: ruleRepo,
+		Suppressions: suppressionRepo, Queue: queue, Events: eventWriter, NotifyEvents: eventsRelay.Notify,
+		MaxMessageBytes: sender.Capabilities().MaxMessageBytes,
+	})
+	if err != nil {
+		return nil, err
+	}
 	a.verify.Start(context.WithoutCancel(ctx))
 	observe := []decorators.Option{decorators.WithLogger(log), decorators.WithErrorLevel(errorLevel)}
 	verifier := auth.ByFormat(a.verify, apiVerifier)
@@ -343,6 +416,10 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 		DeleteSuppression: decorators.ApplyTracingNoResult(decorators.ApplyLoggingNoResult[commands.DeleteSuppression](deleteSuppression, "DeleteSuppression", observe...), "DeleteSuppression"),
 		ListSuppressions:  decorators.ApplyTracing(decorators.ApplyLogging(queries.NewListSuppressions(suppressionRepo), "ListSuppressions", observe...), "ListSuppressions"),
 		LookupSuppression: decorators.ApplyTracing(decorators.ApplyLogging(queries.NewLookupSuppression(suppressionRepo), "LookupSuppression", observe...), "LookupSuppression"),
+
+		SendMessage:  decorators.ApplyTracing(decorators.ApplyLogging(sendMessage, "SendMessage", observe...), "SendMessage"),
+		GetMessage:   decorators.ApplyTracing(decorators.ApplyLogging(queries.NewGetMessage(messageStore), "GetMessage", observe...), "GetMessage"),
+		ListMessages: decorators.ApplyTracing(decorators.ApplyLogging(queries.NewListMessages(messageStore), "ListMessages", observe...), "ListMessages"),
 
 		Verifier:   verifier,
 		Scopes:     scopes,
@@ -452,7 +529,8 @@ func (a *App) release(ctx context.Context) {
 }
 
 // RunMigrations runs the migrations of the service with the advisory lock. The
-// order is the outbox set, the audit outbox set, and then the own set.
+// order is the outbox set, the audit outbox set, the secrets set, and then the
+// own set.
 func RunMigrations(ctx context.Context, db *clientpg.Client) error {
 	outboxMigrator, err := migratepg.NewMigrator(db.Pool, outboxpg.Migrations(),
 		migratepg.MigratorOptions{MigrationsTable: outboxpg.MigrationsTable})
@@ -472,6 +550,15 @@ func RunMigrations(ctx context.Context, db *clientpg.Client) error {
 		migrate.Options{Name: auditpg.MigrationsTable}); err != nil {
 		return fmt.Errorf("run the audit outbox migrations: %w", err)
 	}
+	secretsMigrator, err := migratepg.NewMigrator(db.Pool, secretspg.Migrations(),
+		migratepg.MigratorOptions{MigrationsTable: secretspg.MigrationsTable})
+	if err != nil {
+		return fmt.Errorf("make the secrets migrator: %w", err)
+	}
+	if _, err := migrate.Run(ctx, migratepg.NewLocker(db.Pool, secretspg.MigrationsTable), secretsMigrator,
+		migrate.Options{Name: secretspg.MigrationsTable}); err != nil {
+		return fmt.Errorf("run the secrets migrations: %w", err)
+	}
 	migrator, err := migratepg.NewMigrator(db.Pool, migrations.Files, migratepg.MigratorOptions{})
 	if err != nil {
 		return fmt.Errorf("make the migrator: %w", err)
@@ -482,10 +569,9 @@ func RunMigrations(ctx context.Context, db *clientpg.Client) error {
 	return nil
 }
 
-// startBackground starts the event relay, the audit relay, and the retention
-// runner in goroutines. It returns the relays, so that a commit can tell them
-// about a new row.
-func (a *App) startBackground(ctx context.Context) (eventsRelay, auditRelay *outbox.Relay, err error) {
+// newRelays makes the event relay and the audit relay. A commit tells them about
+// a new row with Notify.
+func (a *App) newRelays() (eventsRelay, auditRelay *outbox.Relay, err error) {
 	eventsRelay, err = outbox.NewRelay(outboxpg.NewStore(a.db.Pool), streamsvk.NewPublisher(a.kv.Raw, appName),
 		outbox.RelayOptions{Name: "events", Logger: a.log})
 	if err != nil {
@@ -500,20 +586,45 @@ func (a *App) startBackground(ctx context.Context) (eventsRelay, auditRelay *out
 	if err != nil {
 		return nil, nil, fmt.Errorf("make the audit relay: %w", err)
 	}
+	return eventsRelay, auditRelay, nil
+}
+
+// messageJobs makes the retention jobs of the messages and of the idempotency
+// keys (decision D21).
+func (a *App) messageJobs(store messages.Store, queue sendqueue.Queue) ([]retention.Job, error) {
+	keyPurger, err := retentionpg.NewTablePurger(a.db.Pool, retentionpg.TableSpec{Table: "idempotency_keys", TimeColumn: "created_at", KeyColumn: "message_id"})
+	if err != nil {
+		return nil, fmt.Errorf("make the idempotency key purger: %w", err)
+	}
+	r := a.cfg.Retention
+	return []retention.Job{
+		{Name: "messages", Config: r.Messages, DefaultPeriod: config.DefaultMessageRetentionPeriod, Purger: worker.Purger{Store: store, Queue: queue}},
+		{Name: "idempotency_keys", Config: r.IdempotencyKeys, DefaultPeriod: config.DefaultMessageRetentionPeriod, Purger: keyPurger},
+	}, nil
+}
+
+// retryPolicy maps the config of the worker to the retry rules of the domain.
+func retryPolicy(w config.Worker) domain.RetryPolicy {
+	return domain.RetryPolicy{Base: w.Retry.Base, Max: w.Retry.Max, Attempts: w.Retry.Attempts, MaxAge: w.MaxAge}
+}
+
+// startBackground starts the event relay, the audit relay, and the retention
+// runner in goroutines. The runner also has the extra jobs.
+func (a *App) startBackground(ctx context.Context, eventsRelay, auditRelay *outbox.Relay, extra []retention.Job) error {
 	outboxPurger, err := retentionpg.NewTablePurger(a.db.Pool, retentionpg.TableSpec{Table: outboxpg.Table, TimeColumn: "published_at"})
 	if err != nil {
-		return nil, nil, fmt.Errorf("make the outbox purger: %w", err)
+		return fmt.Errorf("make the outbox purger: %w", err)
 	}
 	auditPurger, err := retentionpg.NewTablePurger(a.db.Pool, retentionpg.TableSpec{Table: auditpg.Table, TimeColumn: "published_at"})
 	if err != nil {
-		return nil, nil, fmt.Errorf("make the audit outbox purger: %w", err)
+		return fmt.Errorf("make the audit outbox purger: %w", err)
 	}
 	locker, err := retentionpg.NewLocker(a.db.Pool)
 	if err != nil {
-		return nil, nil, fmt.Errorf("make the retention locker: %w", err)
+		return fmt.Errorf("make the retention locker: %w", err)
 	}
 	r := a.cfg.Retention
-	runner, err := retention.NewRunner(locker, []retention.Job{
+	jobs := []retention.Job{
 		{Name: "outbox", Config: r.Outbox, DefaultPeriod: config.DefaultEventRetentionPeriod, Purger: outboxPurger},
 		{
 			Name: "event_stream", Config: r.EventStream, DefaultPeriod: config.DefaultEventRetentionPeriod,
@@ -524,12 +635,13 @@ func (a *App) startBackground(ctx context.Context) (eventsRelay, auditRelay *out
 			Name: "audit_stream", Config: r.AuditStream, DefaultPeriod: config.DefaultAuditRetentionPeriod,
 			Purger: streamsvk.NewTrimPurger(a.kv.Raw, appName, streamsvk.WithFamily(streams.Audit)),
 		},
-	}, retention.RunnerOptions{})
+	}
+	runner, err := retention.NewRunner(locker, append(jobs, extra...), retention.RunnerOptions{})
 	if err != nil {
-		return nil, nil, fmt.Errorf("make the retention runner: %w", err)
+		return fmt.Errorf("make the retention runner: %w", err)
 	}
 	bgCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
-	a.stopBackground = stop
+	a.stopBackground, a.backgroundCtx = stop, bgCtx
 	a.backgroundWG.Add(3)
 	go func() {
 		defer a.backgroundWG.Done()
@@ -543,5 +655,5 @@ func (a *App) startBackground(ctx context.Context) (eventsRelay, auditRelay *out
 		defer a.backgroundWG.Done()
 		_ = runner.Run(bgCtx)
 	}()
-	return eventsRelay, auditRelay, nil
+	return nil
 }

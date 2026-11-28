@@ -22,7 +22,7 @@ The contract is `api/openapi/Constellation.Email.openapi.yaml`. This page gives 
 | `Messages_list` | `GET /v1/messages` | `email:message:read` |
 | `Messages_get` | `GET /v1/messages/{id}` | `email:message:read` |
 
-The three message operations return 501 `not_implemented` in this version. The 501 response is not in the contract. It is a temporary response, and the next issue (techorionai/constellation-email#2) deletes it before the first release. `Messages_send` first checks the token, the scope, and the body. A body that matches neither branch of the send request gives 400 `invalid_request`.
+No operation returns 501. The service checks the token and the scope first. Then it checks the body and runs the operation. See the section "Messages".
 
 ## Roles
 
@@ -38,16 +38,21 @@ The permission `email:message:read_all` lets a caller read the messages of all a
 
 | Status | Code | Case |
 | ------ | ---- | ---- |
-| 400 | `invalid_request` | The body cannot be read, or the address of a lookup is not valid |
+| 400 | `invalid_request` | The body cannot be read. A send has both `template` and `content`, or neither. A list of recipients has more than 50 addresses. The `Idempotency-Key` is not valid. The address of a lookup is not valid |
 | 400 | `invalid_parameter` | `pageSize` is not from 1 to 200, or `reason` is not a reason |
 | 400 | `invalid_page_token` | The page token is not valid |
 | 400 | `empty_update` | The update has no field |
 | 401 | | The token is missing or not valid |
 | 403 | | The token has not the scope |
-| 404 | `template_not_found`, `sender_rule_not_found`, `suppression_not_found` | The resource does not exist |
+| 404 | `template_not_found`, `sender_rule_not_found`, `suppression_not_found`, `message_not_found` | The resource does not exist. A message of another app gives `message_not_found` |
 | 409 | `template_key_taken`, `sender_rule_exists`, `suppression_exists` | The resource exists |
-| 413 | `content_too_large` | The body is larger than 2 MiB (8 MiB for the template operations) |
+| 409 | `idempotency_request_in_progress` | A request with the same `Idempotency-Key` did not finish. The response has `Retry-After: 1` |
+| 413 | `content_too_large` | The body is larger than 2 MiB (8 MiB for the template operations). A send also gives 413 if the built message, with the encoding and the headers, is larger than the limit of the provider (`MaxMessageBytes`) |
 | 422 | `validation_failed` | A field fails a check. The `errors` list names each field |
+| 422 | `sender_not_allowed` | The caller has no `app` claim, or no sender rule of its app allows `from` |
+| 422 | `template_not_found` | A template send names a key that does not exist |
+| 422 | `template_variables_invalid` | A required variable is missing, a variable is not in the template, or a part of the render is over its limit. The `errors` list names the variable or the part |
+| 422 | `idempotency_key_reused` | The `Idempotency-Key` was used with another body |
 | 422 | `template_syntax_invalid` | The template has a syntax error, a variable that is not in the list, or an action that is not permitted |
 | 429 | | Reserved. The service has no rate limiter, so no operation returns 429 |
 | 503 | `unavailable` | PostgreSQL is not available. The response has `Retry-After: 5` |
@@ -63,7 +68,7 @@ The permission `email:message:read_all` lets a caller read the messages of all a
 
 ### Header values
 
-The subject has 1 to 998 characters and no control character (U+0000 to U+001F and U+007F). This includes CR, LF, and tab. The rule applies to the subject source of a template and to the subject that a render gives. One function, `domain.CheckHeaderValue`, does the check. The next issue uses it for each header value of a send.
+The subject has 1 to 998 characters and no control character (U+0000 to U+001F and U+007F). This includes CR, LF, and tab. The rule applies to the subject source of a template and to the subject that a render gives. One function, `domain.CheckHeaderValue`, does the check. A send uses it for each header value: `fromName`, `from`, each address, the subject, `inReplyTo`, and each item of `references`. A value with CR, LF, or another control character gives 422 `validation_failed`.
 
 ### Render limits
 
@@ -81,6 +86,56 @@ A render writes each part into a writer with a limit: 998 characters for the sub
 - A manual suppression has the reason `manual`. The address must be one plain address with no display name. The match of an address has no case, so `A@Example.com` and `a@example.com` are one address.
 - `POST /v1/suppressions:lookup` finds one suppression by address. The address is in the body, because logs and traces keep a URL. A lookup is a read. It writes no audit entry.
 
+## Messages
+
+`Messages_send` accepts a message and puts it in a queue. The response is 202 with the `Message`. The status is `queued`, or `suppressed` if each recipient has a suppression. The service sends the message later. The caller reads the status with `Messages_get`.
+
+### The send request
+
+- The body has `template` or `content`. A body with both, or with neither, gives 400 `invalid_request`. A list `to`, `cc`, or `bcc` of more than 50 addresses also gives 400, because the schema of the contract has this limit.
+- The total of `to`, `cc`, and `bcc` is a maximum of 50 addresses. The service checks the total and gives 422 `validation_failed`.
+- A template send has a maximum of 50 variables. A variable name matches `^[A-Za-z][A-Za-z0-9_]{0,63}$`. A value has a maximum of 10000 characters. `references` has a maximum of 100 items. `inReplyTo` and each item of `references` is one message ID with 1 to 997 octets, no space, and no control character.
+- The service writes each header line with the folding of RFC 5322. A line has 78 octets or less where a space allows it, and never more than 998 octets. A value that cannot go in a header line of 998 octets or less, for example a subject of 998 characters with no space, gives 422 `validation_failed`.
+- `sendAt` is the send time. A time in the past, or no time, means now. A time more than 7 days after the request gives 422 `validation_failed`.
+- The caller must have an `app` claim. A sender rule of that app must allow `from`. Otherwise the answer is 422 `sender_not_allowed`. The answer is the same for the two cases. The match uses the ASCII case rule only, so a domain with a non-ASCII letter does not match the rule of an ASCII domain. The worker checks the rules again when it sends. If an admin deleted the rule while the message waited in the queue (for example a message with `sendAt`), the message fails with `permanent_rejection` and the provider gets nothing.
+- The service renders a template when it accepts the message, and it keeps the rendered subject and bodies. A later change of the template does not change the message.
+- A recipient that has a suppression gets the state `suppressed`, and the service does not send to it. The check is done at the send request and again when the worker sends.
+
+### Idempotency
+
+The header `Idempotency-Key` is optional (1 to 255 printable ASCII characters). The service keeps a key for each app for 24 hours.
+
+| Case | Answer |
+| ---- | ------ |
+| The key is new | 202 |
+| The same key with the same body | 202 with the first message. The service makes no second message |
+| The same key with another body | 422 `idempotency_key_reused` |
+| The first request with the key did not finish in 1 second | 409 `idempotency_request_in_progress` with `Retry-After: 1` |
+
+The service reads the key before all other checks. A retry of an accepted request gets the first message, also if a sender rule, a template, or a suppression changed after the first request. Two bodies are the same if their JSON data is the same. The order of the keys and the white space do not matter.
+
+### Statuses
+
+| Status | Meaning |
+| ------ | ------- |
+| `queued` | The service waits to send, or waits for a retry |
+| `sending` | A worker has the message |
+| `sent` | The provider accepted the message for each recipient that is not suppressed |
+| `partially_sent` | The provider accepted the message for some recipients and rejected the others |
+| `failed` | The provider accepted no recipient. `failureCode` is `permanent_rejection`, `attempts_exhausted`, or `expired` |
+| `suppressed` | Each recipient has a suppression |
+
+The SMTP provider gives no delivery notification, so a message stays `sent` after the send (see [Providers](providers.md)).
+
+### Who reads a message
+
+- A caller with `email:message:read` reads the messages of the `app` claim of its token.
+- A caller with no `app` claim and no `email:message:read_all` sees no message. A get gives 404 `message_not_found`, and a list gives an empty page.
+- A caller with `email:message:read_all` (the roles `viewer` and `admin`) reads the messages of each app.
+- A message of another app gives 404 `message_not_found`. A message has no subject, no text, no HTML, and no template variable in the response.
+- The list filters are `status`, `createdFrom` (included), and `createdTo` (not included). A page token with other filters gives 400 `invalid_page_token`.
+- The service deletes a message 24 hours after its send time. After that, a read gives 404.
+
 ## Paging
 
-The 3 list operations use an opaque page token. The token has the operation, the filters, and the position. A token of more than 512 characters, a token that was changed, a token of another operation, and a token with other filters give 400 `invalid_page_token`. `pageSize` is 1 to 200. The default is 50.
+The 4 list operations use an opaque page token. The token has the operation, the filters, and the position. A token of more than 512 characters, a token that was changed, a token of another operation, and a token with other filters give 400 `invalid_page_token`. `pageSize` is 1 to 200. The default is 50.

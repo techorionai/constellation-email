@@ -22,7 +22,9 @@ type Proxy struct {
 	l       net.Listener
 	conns   map[net.Conn]struct{}
 	running bool
-	wg      sync.WaitGroup
+	// blackhole makes the proxy accept a connection and give no answer.
+	blackhole bool
+	wg        sync.WaitGroup
 }
 
 // NewProxy starts a proxy to the PostgreSQL container and returns it with a
@@ -42,6 +44,13 @@ func (e *Env) NewProxy(t testing.TB, db DB) (*Proxy, DB) {
 // NewTCPProxy starts a proxy to the address target (host:port). The cleanup of
 // the test closes the proxy.
 func (e *Env) NewTCPProxy(t testing.TB, target string) *Proxy {
+	t.Helper()
+	return NewTCPProxy(t, target)
+}
+
+// NewTCPProxy starts a proxy to the address target (host:port) with no Env. The
+// cleanup of the test closes the proxy.
+func NewTCPProxy(t testing.TB, target string) *Proxy {
 	t.Helper()
 	p := &Proxy{target: target, conns: map[net.Conn]struct{}{}}
 	if err := p.Start(); err != nil {
@@ -76,6 +85,14 @@ func (p *Proxy) Start() error {
 	return nil
 }
 
+// SetBlackhole makes the proxy accept new connections and give no answer, or
+// forward them again. A connection that exists does not change.
+func (p *Proxy) SetBlackhole(v bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.blackhole = v
+}
+
 // Stop closes the listener and all connections. The service gets connection
 // errors until Start runs again.
 func (p *Proxy) Stop() {
@@ -99,6 +116,24 @@ func (p *Proxy) accept(l net.Listener) {
 		c, err := l.Accept()
 		if err != nil {
 			return
+		}
+		p.mu.Lock()
+		hole := p.blackhole
+		p.mu.Unlock()
+		if hole {
+			p.mu.Lock()
+			p.conns[c] = struct{}{}
+			p.mu.Unlock()
+			p.wg.Add(1)
+			go func() {
+				defer p.wg.Done()
+				_, _ = io.Copy(io.Discard, c)
+				_ = c.Close()
+				p.mu.Lock()
+				delete(p.conns, c)
+				p.mu.Unlock()
+			}()
+			continue
 		}
 		up, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", p.target)
 		if err != nil {

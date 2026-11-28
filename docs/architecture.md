@@ -1,23 +1,25 @@
 # Architecture
 
-The email service follows the hexagonal layout of the platform. This version has the admin resources: templates, sender rules, and suppressions. The provider ports, the SMTP adapter, the SES adapter, and the send queue come in the next issues.
+The email service follows the hexagonal layout of the platform. This version has the admin resources (templates, sender rules, and suppressions) and the outbound send path: the provider port, the SMTP adapter, the send queue, and the send worker. The SES adapter comes in a later issue.
 
 ## Layout
 
 | Package | Content | Permitted imports |
 | ------- | ------- | ----------------- |
-| `internal/domain` | Template, sender rule, suppression, address checks, template parse and render | Allow list: standard library, except `net/smtp` |
-| `internal/ports/<name>` | The store ports. The provider ports come in the next issue | Allow list: standard library except `net/smtp`, `internal/domain`, `internal/common` |
-| `internal/app` | Commands and queries | Allow list: the ports list, `internal/ports`, `internal/app`, `constellation-platform-go`, `go.opentelemetry.io/otel`, `github.com/google/uuid` |
-| `internal/adapters/postgres` | The stores | `internal/ports`, `internal/domain`, pgx |
-| `internal/adapters/<provider>` | Provider adapters (next issues) | `internal/ports`, `internal/domain`, the provider SDK |
+| `internal/domain` | Template, sender rule, suppression, message, the send result and failure types, the MIME builder, the state rules, address checks, template parse and render | Allow list: standard library, except `net/smtp` |
+| `internal/ports/<name>` | The store ports (`messages`, `idempotency`, `templates`, ...), the queue port (`sendqueue`), and the provider port (`mailsender`) with its contract test suite (`mailsender/sendertest`) | Allow list: standard library except `net/smtp`, `internal/domain`, `internal/common` |
+| `internal/app` | Commands, queries, and the send worker (`internal/app/worker`) | Allow list: the ports list, `internal/ports`, `internal/app`, `constellation-platform-go`, `go.opentelemetry.io/otel`, `github.com/google/uuid` |
+| `internal/adapters/postgres` | The stores | `internal/ports`, `internal/domain`, pgx, `constellation-platform-go` |
+| `internal/adapters/valkeyqueue` | The send queue | `internal/ports`, `internal/domain`, valkey-go |
+| `internal/adapters/smtp` | The SMTP provider (and its test server `smtptest`) | `internal/ports`, `internal/domain`, `net/smtp` |
+| `internal/adapters/memorysender`, `internal/adapters/memory` | In-memory adapters for unit tests. They are no provider for production | `internal/ports`, `internal/domain` |
 | `internal/handlers/http` | The REST server | `internal/app`, `internal/domain` |
 | `internal/services` | The composition root | All |
 | `internal/archtest` | The lists and the test of the provider independence rule | Standard library |
 
 ## Provider independence
 
-The email domain does not depend on a mail provider. The provider is an adapter behind the ports, and a config option selects it (the option comes with the first adapter in the next issue). Today the providers are SMTP and AWS SES. A later provider gets a new adapter and a new config value. It needs no change in the domain, the ports, or the application layer.
+The email domain does not depend on a mail provider. The provider is an adapter behind the ports, and the option `EMAIL_PROVIDER` selects it. Today the providers are SMTP (`smtp`) and AWS SES (`ses`, in a later issue). A later provider gets a new adapter and a new config value. It needs no change in the domain, the ports, or the application layer.
 
 The rule:
 
@@ -40,12 +42,27 @@ The test `lists_test.go` compares the lists of `internal/archtest` with `.golang
 
 In `list-mode: strict`, the allow entry `$gostd` and the deny entry `net/smtp` match the same import path. The test U2 of `resources/test/lint` shows that the deny entry wins: depguard refuses `net/smtp` in the domain. The `go list -deps` test is a second check for it.
 
+### The provider port and the domain send types
+
+The domain and the application layer know only the port `mailsender.Sender`. It has two methods: `Send` and `Capabilities`. `Send` takes an `OutboundMessage` (the message ID, the envelope sender, the envelope recipients, and the RFC 5322 bytes) and returns a `domain.SendResult` or a `*domain.SendError`. These types are in `internal/domain/send.go`. An adapter maps each error and reply of its provider to them, so the state rules of the domain (`internal/domain/message.go`) read only domain values. The message is the same RFC 5322 bytes for each provider, because `domain.BuildMessage` makes them. See [Providers](providers.md).
+
+The store ports take domain values only. `messages.Store.WriteResult` writes a `domain.SendOutcome`: the new message and recipients, the new suppressions, the events (`domain.MessageEvent`), and the audit entries (`domain.AuditNote`). The PostgreSQL adapter maps them to the outbox writer and the audit writer of `platform-go` in one transaction. The allow lists of the domain, the ports, and the application layer do not change for this code.
+
+### The contract test suite
+
+`sendertest.Run(t, Harness)` runs 13 cases against a provider or an emulator. Each adapter calls it in its tests. The in-memory adapter and the SMTP adapter pass it.
+
+### The provider map
+
+`internal/services/providers.go` has a map from the value of `EMAIL_PROVIDER` to the config checks and the factory of the adapter. A new provider is a new adapter, a new entry in the map, and a new config section. The domain, the ports, the application layer, and the handlers do not change.
+
 ### Add a provider
 
-1. Add the adapter in `internal/adapters/<provider>/`. It implements the provider ports.
-2. Add a config value for the provider.
+1. Add the adapter in `internal/adapters/<provider>/`. It implements `mailsender.Sender` and maps each provider error and reply to the domain types. No text of a reply leaves the adapter.
+2. Call `sendertest.Run` in its tests with a harness for an emulator or a test server.
 3. Add the prefix of the provider SDK to `internal/archtest/forbidden.go`, and to the deny list of each of the 4 layer rules in `.golangci.yml`.
-4. The adapter must pass the contract test suite of the provider ports (from the next issue).
+4. Add a config section `EMAIL_<PROVIDER>__*` and an entry in the map in `internal/services/providers.go`.
+5. If the provider sends delivery notifications, add a decoder for the port of the delivery notifications (a later issue).
 
 ### Add a module to the allow list
 
@@ -55,14 +72,23 @@ A person adds a module to `internal/archtest/allowed.go` and to the rule `app` o
 
 1. Config and telemetry. The scope table from the embedded spec. The manifest file and the event type file.
 2. PostgreSQL and Valkey. The admin server. `/livez` is 200. `/readyz` is 503.
-3. The migrations with an advisory lock: the outbox set, the audit outbox set, then the own set.
-4. The event relay, the audit relay, and the retention runner.
+3. The migrations with an advisory lock: the outbox set, the audit outbox set, the secrets set, then the own set.
+4. The provider (it reads its secret), the stores, and the queue. Then the event relay, the audit relay, the retention runner, and the send workers.
 5. The publishers of the manifest and of the event types. `/readyz` is 200 after both are done.
 6. The public server.
 
 ## Transactions
 
 A change of an admin resource writes the resource row and the audit entry in one transaction. A refused change writes an audit entry with the result `denied` or `invalid` in a short transaction of its own, because the transaction of the refused change rolled back. A limit for each principal (`EMAIL_AUDIT__REFUSED_LIMIT_PER_MINUTE`) stops a caller that fills the audit trail. A read writes no audit entry.
+
+## The send path
+
+1. `POST /v1/messages` reads the idempotency key first. A known key with the same request gives the first message. Then it checks the request, the sender rules, and the template, builds the message as a dry run (422 for a header that cannot be written, 413 for a message that is larger than the limit of the provider), and marks the suppressed recipients. In one transaction it writes the message with its recipients, the idempotency key, and the audit entry. After the commit it adds the ID to the queue and tells the relays.
+2. PostgreSQL has the state of the message. The Valkey sorted set `email:sendq` has only the IDs and the due times. The reconcile job (each minute) adds the IDs of the messages in the state `queued` or `sending`, so a lost Valkey key loses no message.
+3. A worker leases a message with one Lua script, so each instance gets different messages. In a first transaction it locks the row (`FOR UPDATE SKIP LOCKED`), checks the sender rules again (a deleted rule fails the message with `permanent_rejection`), marks the recipients that got a suppression after the send request, sets the state `sending`, and adds 1 to the attempts. Then it builds the message and calls the provider with no transaction open. In a second transaction it writes the result, the recipient states, the new suppressions, the events, and the audit entries. The write succeeds only if the message is still open and has the attempt number of this attempt, so a late result of an attempt whose lease ended does not overwrite a newer result. After the commit it removes the ID from the queue, or sets the time of the retry.
+4. Delivery is at least once. A stop after the provider accepts a message and before the second commit gives a second send after the lease. The `Message-ID` is the same for each attempt.
+
+See [Operations](operations.md) for the retry rules and the metrics.
 
 ## Telemetry
 

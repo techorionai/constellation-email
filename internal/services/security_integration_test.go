@@ -111,10 +111,12 @@ func TestI7_AccessControl(t *testing.T) {
 	noMoreAudit(t, audits, 3)
 }
 
-// I9: the message operations return 501 not_implemented after the token check,
-// the scope check, and the decode of the body. A body that matches no branch of
-// the union gives 400. A viewer that sends gets 403 and one denied entry.
-func TestI9_MessageOperationsAreNotImplemented(t *testing.T) {
+// I9: the message operations give their real results after the token check, the
+// scope check, and the decode of the body (decision D26). A sender with no sender
+// rule gets 422 sender_not_allowed. A message that does not exist gives 404. A
+// body that matches no branch of the union gives 400. A viewer that sends gets 403
+// and one denied entry. No operation gives 501.
+func TestI9_MessageOperations(t *testing.T) {
 	_, audits := readers(t)
 	srv := started(t)
 	sender := senderToken(t)
@@ -128,10 +130,14 @@ func TestI9_MessageOperationsAreNotImplemented(t *testing.T) {
 		"content": map[string]any{"subject": "Hi", "text": "Hello"},
 	}
 	for label, body := range map[string]map[string]any{"template": template, "content": content} {
-		wantProblem(t, "send "+label, srv.Do(t, http.MethodPost, "/v1/messages", sender, jsonBody(t, body)), http.StatusNotImplemented, "not_implemented")
+		wantProblem(t, "send "+label, srv.Do(t, http.MethodPost, "/v1/messages", sender, jsonBody(t, body)), http.StatusUnprocessableEntity, "sender_not_allowed")
 	}
-	wantProblem(t, "get", srv.Do(t, http.MethodGet, "/v1/messages/0192f2c4-7b1e-7c3a-9d4e-5a6b7c8d9e0f", sender, nil), http.StatusNotImplemented, "not_implemented")
-	wantProblem(t, "list", srv.Do(t, http.MethodGet, "/v1/messages", sender, nil), http.StatusNotImplemented, "not_implemented")
+	wantProblem(t, "get", srv.Do(t, http.MethodGet, "/v1/messages/0192f2c4-7b1e-7c3a-9d4e-5a6b7c8d9e0f", sender, nil), http.StatusNotFound, "message_not_found")
+	list := srv.Do(t, http.MethodGet, "/v1/messages", sender, nil)
+	wantStatus(t, "list", list, http.StatusOK)
+	if !strings.Contains(string(list.Body), `"items":[]`) {
+		t.Fatalf("list = %s", list.Body)
+	}
 
 	wantStatus(t, "no branch", srv.Do(t, http.MethodPost, "/v1/messages", sender, jsonBody(t, map[string]any{"from": "a@example.com", "to": []string{"b@example.com"}})), http.StatusBadRequest)
 	wantStatus(t, "both branches", srv.Do(t, http.MethodPost, "/v1/messages", sender, jsonBody(t, map[string]any{
@@ -141,16 +147,16 @@ func TestI9_MessageOperationsAreNotImplemented(t *testing.T) {
 	viewerSend := env.Token(t, "viewer-svc", "email", messageRead)
 	wantStatus(t, "viewer send", srv.Do(t, http.MethodPost, "/v1/messages", viewerSend, jsonBody(t, content)), http.StatusForbidden)
 
-	entries := audited(t, audits, 3)
-	want := "email:message:send=invalid,email:message:send=invalid,email:message:send=denied"
+	entries := audited(t, audits, 5)
+	want := strings.Repeat("email:message:send=invalid,", 4) + "email:message:send=denied"
 	if got := joined(actions(entries)); got != want {
 		t.Fatalf("audit = %s", got)
 	}
-	noMoreAudit(t, audits, 3)
+	noMoreAudit(t, audits, 5)
 }
 
-// I12: no-store headers on the status codes 200, 201, 204, 400, 401, 403, 404,
-// 409, 413, 422, 501, and 503. The 404 of an unknown path, the 405 of an unknown
+// I12: no-store headers on the status codes 200, 201, 202, 204, 400, 401, 403,
+// 404, 409, 413, 422, and 503. The 404 of an unknown path, the 405 of an unknown
 // method, and the 500 of a panic have them too.
 func TestI12_NoStore(t *testing.T) {
 	db := env.NewDB(t)
@@ -160,6 +166,7 @@ func TestI12_NoStore(t *testing.T) {
 	viewer := viewerToken(t)
 
 	tpl := mustCreateTemplate(t, srv, admin, "nostore")
+	wantStatus(t, "sender rule", createRule(t, srv, admin, "sender", "domain", "example.test"), http.StatusCreated)
 	big := append(append([]byte(`{"app":"`), bytes.Repeat([]byte("x"), 3<<20)...), []byte(`"}`)...)
 	responses := map[int]testserver.Response{
 		200: srv.Do(t, http.MethodGet, "/v1/templates", admin, nil),
@@ -172,7 +179,9 @@ func TestI12_NoStore(t *testing.T) {
 		409: createRule(t, srv, admin, "helpdesk", "domain", "nostore.example"),
 		413: srv.Do(t, http.MethodPost, "/v1/sender-rules", admin, big),
 		422: createRule(t, srv, admin, "helpdesk", "domain", "bad"),
-		501: srv.Do(t, http.MethodGet, "/v1/messages", senderToken(t), nil),
+		202: srv.Do(t, http.MethodPost, "/v1/messages", senderToken(t), jsonBody(t, map[string]any{
+			"from": "a@example.test", "to": []string{"b@example.test"}, "content": map[string]any{"subject": "nostore " + tpl.ID, "text": "Hello"},
+		})),
 	}
 	for status, resp := range responses {
 		if resp.Status != status {

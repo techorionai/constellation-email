@@ -122,12 +122,15 @@ func validAppKey(s string) bool {
 // SenderAllowed tells whether a rule lets the sender use from. A rule of the
 // kind address must equal from. A rule of the kind domain must equal the text
 // after the last @ of from. The match is exact, with no case. It has no
-// subdomain match and no suffix match. The caller gives the rules of one app.
+// subdomain match and no suffix match. The case rule is the ASCII rule only,
+// because a Unicode rule maps some non-ASCII letters to ASCII letters (for
+// example U+0130 to "i"), and a domain with such a letter would match a rule of
+// another domain. The caller gives the rules of one app.
 func SenderAllowed(rules []SenderRule, from string) bool {
-	from = strings.ToLower(from)
+	from = asciiLower(from)
 	domain := domainOf(from)
 	for _, r := range rules {
-		value := strings.ToLower(r.Value)
+		value := asciiLower(r.Value)
 		switch r.Kind {
 		case KindAddress:
 			if value == from {
@@ -140,4 +143,15 @@ func SenderAllowed(rules []SenderRule, from string) bool {
 		}
 	}
 	return false
+}
+
+// asciiLower changes the letters A to Z to a to z and keeps each other byte.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }

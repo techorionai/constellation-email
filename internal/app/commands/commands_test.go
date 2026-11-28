@@ -75,6 +75,15 @@ func (r tplRepo) Get(_ context.Context, id string) (domain.Template, error) {
 	return t, nil
 }
 
+func (r tplRepo) GetByKey(_ context.Context, key string) (domain.Template, error) {
+	for _, t := range r.m.templates {
+		if t.Key == key {
+			return t, nil
+		}
+	}
+	return domain.Template{}, templates.ErrNotFound
+}
+
 func (tplRepo) List(context.Context, *templates.Cursor, int) ([]domain.Template, error) {
 	return nil, nil
 }
@@ -101,8 +110,14 @@ func (r ruleRepo) Delete(_ context.Context, id string) (domain.SenderRule, error
 	return s, nil
 }
 
-func (ruleRepo) List(context.Context, senderrules.Filter, *senderrules.Cursor, int) ([]domain.SenderRule, error) {
-	return nil, nil
+func (r ruleRepo) List(_ context.Context, f senderrules.Filter, _ *senderrules.Cursor, _ int) ([]domain.SenderRule, error) {
+	var out []domain.SenderRule
+	for _, rule := range r.m.rules {
+		if f.App == "" || rule.App == f.App {
+			out = append(out, rule)
+		}
+	}
+	return out, nil
 }
 func (ruleRepo) Unavailable(error) bool { return false }
 
@@ -127,7 +142,12 @@ func (r supRepo) Delete(_ context.Context, id string) (domain.Suppression, error
 	return s, nil
 }
 
-func (supRepo) FindByAddress(context.Context, string) (domain.Suppression, error) {
+func (r supRepo) FindByAddress(_ context.Context, a string) (domain.Suppression, error) {
+	for _, s := range r.m.sups {
+		if domain.AddressKey(s.Address) == a {
+			return s, nil
+		}
+	}
 	return domain.Suppression{}, suppressions.ErrNotFound
 }
 

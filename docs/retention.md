@@ -1,6 +1,6 @@
 # Retention
 
-The service runs 4 retention jobs. Each job has a period and an interval. The default values are in the table. The variables are `EMAIL_RETENTION__<JOB>__*` (see [Configuration](configuration.md)).
+The service runs 6 retention jobs. Each job has a period and an interval. The default values are in the table. The variables are `EMAIL_RETENTION__<JOB>__*` (see [Configuration](configuration.md)).
 
 | Job | What it deletes | Default period |
 | --- | --------------- | -------------- |
@@ -8,7 +8,13 @@ The service runs 4 retention jobs. Each job has a period and an interval. The de
 | `EVENT_STREAM` | The old entries of the event stream | 72 hours |
 | `AUDIT_OUTBOX` | The published rows of the audit outbox | 168 hours |
 | `AUDIT_STREAM` | The old entries of the audit stream | 168 hours |
+| `MESSAGES` | Each message and its recipients, and its entry in the queue. The period counts from the send time. A message in the state `queued` or `sending` is not deleted | 24 hours |
+| `IDEMPOTENCY_KEYS` | The idempotency keys | 24 hours |
 
 The templates, the sender rules, and the suppressions are not deleted automatically. A person with the right permission deletes them with the API.
+
+A message has the subject and the text of the send for 1 day. This is personal data in PostgreSQL. After the period, a read of the message gives 404 `message_not_found`.
+
+The age limit of the worker (`EMAIL_WORKER__MAX_AGE`, default 12 hours) is less than the period of the job `MESSAGES`. A message that the worker did not send gets the state `failed` with `expired` before the job deletes it, so the caller sees the state and the event.
 
 A job takes a lock in PostgreSQL, so only one instance runs a job at one time.

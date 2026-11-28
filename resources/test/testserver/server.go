@@ -3,10 +3,15 @@ package testserver
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -17,8 +22,10 @@ import (
 	clientvk "github.com/techorionai/constellation-platform-go/clients/valkey"
 	platformconfig "github.com/techorionai/constellation-platform-go/config"
 	"github.com/techorionai/constellation-platform-go/retention"
+	"github.com/techorionai/constellation-platform-go/secrets"
 
 	"github.com/techorionai/constellation-email/internal/config"
+	"github.com/techorionai/constellation-email/internal/domain"
 	"github.com/techorionai/constellation-email/internal/services"
 )
 
@@ -30,6 +37,8 @@ type settings struct {
 	clock     func() time.Time
 	noACL     bool
 	panicPath bool
+	smtpAddr  string
+	afterSend func(domain.MessageID) bool
 }
 
 // Option changes a test server.
@@ -43,6 +52,17 @@ func WithLogger(l *slog.Logger) Option { return func(s *settings) { s.logger = l
 
 // WithClock sets the clock of the commands.
 func WithClock(now func() time.Time) Option { return func(s *settings) { s.clock = now } }
+
+// WithSMTPAddr sets the host and the port of the SMTP server of the provider. The
+// default is the Mailpit container of the Env.
+func WithSMTPAddr(addr string) Option { return func(s *settings) { s.smtpAddr = addr } }
+
+// WithAfterSend sets the test hook of the send worker. It runs after the provider
+// call and before the write of the result. If it returns true, the worker stops
+// the message there, as after a crash.
+func WithAfterSend(f func(domain.MessageID) bool) Option {
+	return func(s *settings) { s.afterSend = f }
+}
 
 // WithDefaultValkeyUser makes the service connect with the default user of
 // Valkey, which has all rights. Without this option, the service connects with
@@ -105,7 +125,7 @@ func (e *Env) StartE(t testing.TB, opts ...Option) (*Server, error) {
 	cfg := config.Config{
 		LogLevel: slog.LevelInfo,
 		HTTP:     config.HTTP{Addr: "127.0.0.1:0"},
-		Database: clientpg.Config{URL: db.URL, Database: db.Name, MaxConns: 10, ConnectTimeout: 5 * time.Second},
+		Database: clientpg.Config{URL: db.URL, Database: db.Name, MaxConns: 14, ConnectTimeout: 5 * time.Second},
 		Valkey:   clientvk.Config{Address: e.ValkeyAddress(t), Password: vkPassword, KeyPrefix: "email", DialTimeout: 5 * time.Second},
 		Auth: config.Auth{
 			Issuer: e.IssuerURL, RefreshInterval: time.Minute, MinRefetchInterval: time.Second,
@@ -119,8 +139,29 @@ func (e *Env) StartE(t testing.TB, opts ...Option) (*Server, error) {
 		Events: events.Config{URL: e.EventsURL, Timeout: 10 * time.Second, AllowInsecureHTTP: true},
 	}
 	cfg.Audit.RefusedLimitPerMinute = config.DefaultRefusedLimitPerMinute
+	smtpHost, smtpPort, err := splitAddr(s.smtpAddr, e.Mailpit)
+	if err != nil {
+		return nil, err
+	}
+	masterKey := make([]byte, 32)
+	if _, err := rand.Read(masterKey); err != nil {
+		return nil, err
+	}
+	cfg.Provider = "smtp"
+	cfg.SMTP = config.SMTP{
+		Host: smtpHost, Port: smtpPort, TLS: "none", AllowInsecure: true, PasswordSecret: "smtp/password",
+		Timeout: 5 * time.Second, MaxMessageBytes: 10 << 20,
+	}
+	cfg.Secrets = secrets.Config{MasterKey: platformconfig.Secret(base64.StdEncoding.EncodeToString(masterKey)), MasterKeyID: "test"}
+	// The lease must be longer than the provider timeout plus 30 seconds.
+	cfg.Worker = config.Worker{
+		Concurrency: 2, PollInterval: 50 * time.Millisecond, Lease: 40 * time.Second, ReconcileInterval: time.Second,
+		MaxAge: 12 * time.Hour, Retry: config.WorkerRetry{Base: time.Second, Max: 5 * time.Second, Attempts: 8},
+	}
 	job := retention.Config{Interval: time.Hour, BatchSize: retention.DefaultBatchSize}
-	cfg.Retention = config.Retention{Outbox: job, EventStream: job, AuditOutbox: job, AuditStream: job}
+	cfg.Retention = config.Retention{
+		Outbox: job, EventStream: job, AuditOutbox: job, AuditStream: job, Messages: job, IdempotencyKeys: job,
+	}
 	valkeyUser := ""
 	if !s.noACL {
 		var pw string
@@ -141,6 +182,9 @@ func (e *Env) StartE(t testing.TB, opts ...Option) (*Server, error) {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	svcOpts := []services.Option{services.WithLogger(logger)}
+	if s.afterSend != nil {
+		svcOpts = append(svcOpts, services.WithAfterSend(s.afterSend))
+	}
 	if s.clock != nil {
 		svcOpts = append(svcOpts, services.WithClock(s.clock))
 	}
@@ -309,3 +353,22 @@ func (s *Server) Pool(t testing.TB) *pgxpool.Pool {
 	})
 	return s.pool
 }
+
+// splitAddr returns the host and the port of the SMTP server. An empty address
+// means the Mailpit container of the Env.
+func splitAddr(addr string, m *Mailpit) (string, int, error) {
+	if addr == "" {
+		if m == nil {
+			return "", 0, errNoSMTP
+		}
+		addr = m.SMTPAddr
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", 0, err
+	}
+	n, err := strconv.Atoi(port)
+	return host, n, err
+}
+
+var errNoSMTP = errors.New("testserver: the Env has no Mailpit and the test gave no SMTP address")

@@ -123,6 +123,13 @@ func (r *Templates) Get(ctx context.Context, id string) (domain.Template, error)
 	return templateResult(t, err, "get template")
 }
 
+// GetByKey returns the template with the key.
+func (r *Templates) GetByKey(ctx context.Context, key string) (domain.Template, error) {
+	t, err := scanTemplate(clientpg.Conn(ctx, r.pool).QueryRow(ctx,
+		`SELECT `+templateColumns+` FROM templates WHERE key = $1`, key))
+	return templateResult(t, err, "get template by key")
+}
+
 // List returns a page of templates, newest first.
 func (r *Templates) List(ctx context.Context, after *templates.Cursor, limit int) ([]domain.Template, error) {
 	var (

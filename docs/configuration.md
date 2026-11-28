@@ -8,7 +8,7 @@ The service reads environment variables with the prefix `EMAIL_`. A double under
 | `EMAIL_HTTP__ADDR` | `:8080` | The public server |
 | `EMAIL_HTTP__TRUSTED_PROXIES` | empty | A comma list of CIDR prefixes. The default ignores `X-Forwarded-For` |
 | `EMAIL_ADMIN__*` | `:9090` | The admin server (`health.Config`) |
-| `EMAIL_DATABASE__*` | | PostgreSQL (`clients/postgres.Config`). `MAX_CONNS` must be 10 or more |
+| `EMAIL_DATABASE__*` | | PostgreSQL (`clients/postgres.Config`). `MAX_CONNS` must be 10 plus the number of send workers or more (14 for the default 4 workers) |
 | `EMAIL_VALKEY__*` | | Valkey (`clients/valkey.Config`). Use the key prefix `email` |
 | `EMAIL_AUTH__*` | | The JWT verifier (`auth/jwt.Config`). `ISSUER` is required |
 | `EMAIL_AUTH__INTROSPECT__*` | cache `30s` | The verifier of personal API tokens. The cache time is 1 s to 60 s |
@@ -17,8 +17,29 @@ The service reads environment variables with the prefix `EMAIL_`. A double under
 | `EMAIL_EVENTS__*` | | The events client (`clients/events.Config`) |
 | `EMAIL_AUDIT__REFUSED_LIMIT_PER_MINUTE` | `60` | 1 to 10000 |
 | `EMAIL_RETENTION__{OUTBOX,EVENT_STREAM,AUDIT_OUTBOX,AUDIT_STREAM}__*` | `72h`, `72h`, `168h`, `168h` | `retention.Config` |
+| `EMAIL_RETENTION__MESSAGES__*` | `24h` | `retention.Config`. The period counts from the send time of a message |
+| `EMAIL_RETENTION__IDEMPOTENCY_KEYS__*` | `24h` | `retention.Config` |
+| `EMAIL_PROVIDER` | none | Required. `smtp` in this version |
+| `EMAIL_SMTP__*` | | The SMTP provider. Read only if the provider is `smtp`. See [Providers](providers.md) |
+| `EMAIL_SECRETS__MASTER_KEY_FILE`, `EMAIL_SECRETS__MASTER_KEY_ID`, `EMAIL_SECRETS__PREVIOUS_KEYS_FILE` | none | `secrets.Config`. The key and the key ID are required. See [Operations](operations.md) |
+| `EMAIL_WORKER__CONCURRENCY` | `4` | 1 to 64 |
+| `EMAIL_WORKER__POLL_INTERVAL` | `1s` | 10 ms to 1 minute |
+| `EMAIL_WORKER__LEASE` | `2m` | More than the time limit of the provider plus 30 seconds |
+| `EMAIL_WORKER__RECONCILE_INTERVAL` | `1m` | 1 s to 1 hour |
+| `EMAIL_WORKER__RETRY__BASE`, `__MAX`, `__ATTEMPTS` | `30s`, `30m`, `8` | The attempts are 1 to 20 |
+| `EMAIL_WORKER__MAX_AGE` | `12h` | 1 hour or more. Less than `EMAIL_RETENTION__MESSAGES__PERIOD` |
 
-The provider option (`EMAIL_PROVIDER`) comes with the first provider adapter in the next issue.
+## Start checks
+
+The start fails before any connection if one of these checks fails. Each error names the variable.
+
+- `EMAIL_PROVIDER` is not a key of the provider map. The error lists the permitted values.
+- A value of the provider section is not valid, for example a missing `EMAIL_SMTP__HOST`, or `EMAIL_SMTP__TLS=none` with no `EMAIL_SMTP__ALLOW_INSECURE=true`.
+- `EMAIL_WORKER__LEASE` is not more than the time limit of the provider plus 30 seconds.
+- `EMAIL_WORKER__MAX_AGE` is not less than the retention period of the messages.
+- `EMAIL_DATABASE__MAX_CONNS` is less than 10 plus the number of workers.
+
+After the connection, the start also fails if the provider cannot read its secret, or if the limits of the provider are too low. The provider must send to 50 recipients and send 4 MiB or more. A send gives 413 `content_too_large` if the built message is larger than the limit of the provider. The default limit of the SMTP provider (10 MiB) lets a message with 2 MiB of text and 2 MiB of HTML pass, also with the quoted-printable encoding. A lower limit gives 413 for such a message. The lease of the worker must be more than the time limit of the provider plus a margin. A time limit of `0` means the default of 30 seconds.
 
 ## The audience
 
@@ -26,7 +47,7 @@ The code sets the audience `email` for the JWT verifier and for the introspectio
 
 ## Valkey
 
-The Valkey user of the service needs the key pattern `~email:*`, the command rule of platform-go, the 2 stream selectors of the event producer, and the selector of the audit producer. The provisioner of `constellation-deploy` sets them. The app `email` must be in `audit.apps`.
+The Valkey user of the service needs the key pattern `~email:*`, the command rule of platform-go, the commands `EVAL` and `EVALSHA` for the lease script of the send queue, the 2 stream selectors of the event producer, and the selector of the audit producer. The provisioner of `constellation-deploy` sets them. The app `email` must be in `audit.apps`.
 
 ## The client
 
