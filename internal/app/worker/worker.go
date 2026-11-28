@@ -19,9 +19,11 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/techorionai/constellation-email/internal/app/sendercheck"
 	"github.com/techorionai/constellation-email/internal/domain"
 	"github.com/techorionai/constellation-email/internal/ports/mailsender"
 	"github.com/techorionai/constellation-email/internal/ports/messages"
+	"github.com/techorionai/constellation-email/internal/ports/senderrules"
 	"github.com/techorionai/constellation-email/internal/ports/sendqueue"
 	"github.com/techorionai/constellation-email/internal/ports/suppressions"
 )
@@ -43,9 +45,12 @@ const (
 type Deps struct {
 	Messages     messages.Store
 	Suppressions suppressions.Repository
-	Queue        sendqueue.Queue
-	Sender       mailsender.Sender
-	Tx           transaction.Transactor
+	// Rules is the store of the sender rules. The claim checks the rules again,
+	// so that a deleted rule stops a message that waits in the queue.
+	Rules  senderrules.Repository
+	Queue  sendqueue.Queue
+	Sender mailsender.Sender
+	Tx     transaction.Transactor
 	// Provider is the name of the provider for the metrics and the spans.
 	Provider string
 	Policy   domain.RetryPolicy
@@ -77,8 +82,8 @@ type Worker struct {
 
 // New checks the dependencies and makes the worker.
 func New(d Deps) (*Worker, error) {
-	if d.Messages == nil || d.Suppressions == nil || d.Queue == nil || d.Sender == nil || d.Tx == nil || d.Provider == "" {
-		return nil, errors.New("make the worker: the stores, the queue, the sender, the transactor, and the provider name are required")
+	if d.Messages == nil || d.Suppressions == nil || d.Rules == nil || d.Queue == nil || d.Sender == nil || d.Tx == nil || d.Provider == "" {
+		return nil, errors.New("make the worker: the stores, the rules, the queue, the sender, the transactor, and the provider name are required")
 	}
 	if d.Concurrency == 0 {
 		d.Concurrency = DefaultConcurrency
@@ -172,7 +177,7 @@ func (w *Worker) loop(ctx context.Context) {
 		ids, err := w.d.Queue.Lease(ctx, w.d.Now(), 1, w.d.Lease)
 		if err != nil {
 			if ctx.Err() == nil {
-				w.d.Log.ErrorContext(ctx, "the worker cannot lease a message", "error_type", fmt.Sprintf("%T", errors.Unwrap(err)))
+				w.d.Log.ErrorContext(ctx, "the worker cannot lease a message", "error_type", errType(err))
 			}
 			sleep(ctx, w.d.PollInterval)
 			continue
@@ -190,7 +195,7 @@ func (w *Worker) loop(ctx context.Context) {
 func (w *Worker) reconcileLoop(ctx context.Context) {
 	for ctx.Err() == nil {
 		if err := w.Reconcile(ctx); err != nil && ctx.Err() == nil {
-			w.d.Log.ErrorContext(ctx, "the reconcile job failed", "error_type", fmt.Sprintf("%T", errors.Unwrap(err)))
+			w.d.Log.ErrorContext(ctx, "the reconcile job failed", "error_type", errType(err))
 		}
 		sleep(ctx, w.d.ReconcileInterval)
 	}
@@ -239,7 +244,7 @@ func (w *Worker) Process(ctx context.Context, id domain.MessageID) {
 	c, err := w.claim(ctx, id)
 	if err != nil {
 		if ctx.Err() == nil {
-			w.d.Log.ErrorContext(ctx, "the worker cannot claim a message", "error_type", fmt.Sprintf("%T", errors.Unwrap(err)))
+			w.d.Log.ErrorContext(ctx, "the worker cannot claim a message", "error_type", errType(err))
 		}
 		return
 	}
@@ -263,14 +268,21 @@ func (w *Worker) Process(ctx context.Context, id domain.MessageID) {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resultTimeout)
 	defer cancel()
 	if err := w.d.Messages.WriteResult(wctx, outcome); err != nil {
+		if errors.Is(err, messages.ErrStale) {
+			// The lease ended while the send ran, and another attempt has the
+			// message. The other attempt writes the result and removes the ID.
+			w.d.Log.WarnContext(wctx, "the result of a send is late, another attempt has the message",
+				"message_id", string(id))
+			return
+		}
 		w.d.Log.ErrorContext(wctx, "the worker cannot write the result of a send, the message stays in the queue",
-			"error_type", fmt.Sprintf("%T", errors.Unwrap(err)))
+			"error_type", errType(err))
 		return
 	}
 	w.record(wctx, &outcome, sendErr)
 	if outcome.Retry {
 		if err := w.d.Queue.Retry(wctx, id, outcome.Message.NextAttemptAt); err != nil {
-			w.d.Log.ErrorContext(wctx, "the worker cannot set the retry time", "error_type", fmt.Sprintf("%T", errors.Unwrap(err)))
+			w.d.Log.ErrorContext(wctx, "the worker cannot set the retry time", "error_type", errType(err))
 		}
 		return
 	}
@@ -279,7 +291,7 @@ func (w *Worker) Process(ctx context.Context, id domain.MessageID) {
 
 func (w *Worker) ack(ctx context.Context, id domain.MessageID) {
 	if err := w.d.Queue.Ack(context.WithoutCancel(ctx), id); err != nil {
-		w.d.Log.ErrorContext(ctx, "the worker cannot remove a message from the queue", "error_type", fmt.Sprintf("%T", errors.Unwrap(err)))
+		w.d.Log.ErrorContext(ctx, "the worker cannot remove a message from the queue", "error_type", errType(err))
 	}
 }
 
@@ -317,6 +329,19 @@ func (w *Worker) claim(ctx context.Context, id domain.MessageID) (claim, error) 
 		}
 		if m.Expired(w.d.Policy, now) {
 			o := m.Expire(env)
+			c.done, c.outcome = true, &o
+			return w.d.Messages.WriteResult(ctx, o)
+		}
+		// The sender rules apply at the accept step and again here (decision
+		// D15). An admin can stop the queued mail of an app with a rule delete.
+		allowed, err := sendercheck.Allowed(ctx, w.d.Rules, m.SenderApp, string(m.From))
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			w.d.Log.WarnContext(ctx, "the sender rules do not allow the sender of a queued message, the message fails",
+				"message_id", string(m.ID), "app", m.SenderApp)
+			o := m.ApplyError(&domain.SendError{Kind: domain.FailurePermanent, Reason: domain.ReasonSenderNotAllowed}, env)
 			c.done, c.outcome = true, &o
 			return w.d.Messages.WriteResult(ctx, o)
 		}
@@ -362,7 +387,7 @@ func (w *Worker) send(ctx context.Context, m domain.Message) (domain.SendOutcome
 	env := w.env(w.d.Now())
 	raw, err := domain.BuildMessage(m, env.Now)
 	if err != nil {
-		w.d.Log.ErrorContext(ctx, "a stored message cannot be built", "message_id", string(m.ID), "error_type", fmt.Sprintf("%T", errors.Unwrap(err)))
+		w.d.Log.ErrorContext(ctx, "a stored message cannot be built", "message_id", string(m.ID), "error_type", errType(err))
 		se := &domain.SendError{Kind: domain.FailurePermanent, Reason: domain.ReasonMessageRejected}
 		return m.ApplyError(se, env), se
 	}
@@ -415,4 +440,28 @@ func (w *Worker) record(ctx context.Context, o *domain.SendOutcome, se *domain.S
 	}
 	w.counter.Add(context.WithoutCancel(ctx), 1, metric.WithAttributes(
 		attribute.String("provider", w.d.Provider), attribute.String("result", result)))
+}
+
+// errType returns the type of the innermost error of err, for the logs. It follows
+// each Unwrap, also for an error with more than one wrapped error (the last one
+// is the cause), and it never returns the text of an error.
+func errType(err error) string {
+	for {
+		switch u := err.(type) { //nolint:errorlint // The code walks the chain by hand, to find the innermost error.
+		case interface{ Unwrap() []error }:
+			errs := u.Unwrap()
+			if len(errs) == 0 {
+				return fmt.Sprintf("%T", err)
+			}
+			err = errs[len(errs)-1]
+		case interface{ Unwrap() error }:
+			next := u.Unwrap()
+			if next == nil {
+				return fmt.Sprintf("%T", err)
+			}
+			err = next
+		default:
+			return fmt.Sprintf("%T", err)
+		}
+	}
 }

@@ -41,6 +41,8 @@ type Options struct {
 	// Mail, Rcpt, Data, and End give the reply for the command. Rcpt gets the
 	// address, and End gets the whole message.
 	Mail func(from string) string
+	// Auth gives the reply for AUTH. The text "RESET" closes the connection.
+	Auth func() string
 	Rcpt func(to string) string
 	Data func() string
 	End  func(raw []byte) string
@@ -271,6 +273,17 @@ func (s *Server) ehlo(ss *session, o Options) {
 }
 
 func (s *Server) authenticate(ss *session, o Options, arg string) {
+	if o.Auth != nil {
+		switch r := o.Auth(); r {
+		case "":
+		case "RESET":
+			_ = ss.conn.Close()
+			return
+		default:
+			ss.reply(r)
+			return
+		}
+	}
 	mech, initial, _ := strings.Cut(arg, " ")
 	if !strings.EqualFold(mech, "PLAIN") || o.Username == "" {
 		ss.reply("504 5.5.4 mechanism not supported")

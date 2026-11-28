@@ -110,7 +110,6 @@ func TestU8_ErrorMap(t *testing.T) {
 		{"452 4.2.2 <victim@example.test> full", domain.RejectionTransient},
 		{"550 5.1.1 <victim@example.test> no user", domain.RejectionMailboxGone},
 		{"550 5.1.10 no domain", domain.RejectionMailboxGone},
-		{"550 5.7.1 <victim@example.test> policy", domain.RejectionPermanent},
 		{"554 5.2.1 disabled", domain.RejectionPermanent},
 		{"550 no enhanced code", domain.RejectionPermanent},
 	} {
@@ -147,6 +146,48 @@ func TestU8_ErrorMap(t *testing.T) {
 		_, err := newSender(t, srv, nil).Send(ctx, msg())
 		sendError(t, err, domain.FailurePermanent, "")
 	})
+	for _, tc := range []struct {
+		reply  string
+		reason string
+	}{
+		{"554 5.7.1 relay access denied", domain.ReasonPolicyRefused},
+		{"550 5.7.1 <victim@example.test> not authorized", domain.ReasonPolicyRefused},
+		{"530 5.7.0 authentication required", domain.ReasonAuthFailed},
+		{"535 5.7.8 authentication failed", domain.ReasonAuthFailed},
+	} {
+		// R1: a refusal of the relay or of the account at RCPT is a problem of the
+		// provider, not of the recipient.
+		t.Run("RCPT "+tc.reply[:3]+" "+tc.reason+" is a failure of the provider", func(t *testing.T) {
+			srv := smtptest.Start(t, smtptest.Options{Rcpt: func(string) string { return tc.reply }})
+			res, err := newSender(t, srv, nil).Send(ctx, msg("a@example.test"))
+			sendError(t, err, domain.FailureProviderUnavailable, tc.reason)
+			if len(res.Rejected) != 0 {
+				t.Fatalf("rejected = %+v, want none", res.Rejected)
+			}
+		})
+	}
+	// R6: only a 5xx reply to AUTH is an authentication failure.
+	for _, tc := range []struct {
+		name   string
+		auth   string
+		kind   domain.SendFailureKind
+		reason string
+	}{
+		{"a 535 reply", "535 5.7.8 authentication failed", domain.FailureProviderUnavailable, domain.ReasonAuthFailed},
+		{"a 504 reply", "504 5.5.4 mechanism not supported", domain.FailureProviderUnavailable, domain.ReasonAuthFailed},
+		{"a 454 reply", "454 4.7.0 temporary authentication failure", domain.FailureTransient, domain.ReasonTemporary},
+		{"a reset connection", "RESET", domain.FailureTransient, domain.ReasonConnectionFailed},
+	} {
+		t.Run("AUTH "+tc.name, func(t *testing.T) {
+			cert := smtptest.NewCertificate(t)
+			srv := smtptest.Start(t, smtptest.Options{TLS: cert.Config, Username: "user", Password: "right", Auth: func() string { return tc.auth }})
+			s := newSender(t, srv, func(c *smtp.Config) {
+				c.TLS, c.CAFile, c.Username, c.Password = smtp.TLSStartTLS, cert.CAFile, "user", "right"
+			})
+			_, err := s.Send(ctx, msg())
+			sendError(t, err, tc.kind, tc.reason)
+		})
+	}
 	t.Run("535 is a failure of the provider", func(t *testing.T) {
 		cert := smtptest.NewCertificate(t)
 		srv := smtptest.Start(t, smtptest.Options{TLS: cert.Config, Username: "user", Password: "right"})

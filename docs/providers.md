@@ -74,8 +74,12 @@ The SMTP adapter uses `net/smtp` and sends the RFC 5322 bytes with the `DATA` co
 | A `4xx` reply to `MAIL`, `DATA`, or the end of data | `transient` |
 | A timeout or a network error | `transient` with the reason `timeout` or `connection_failed` |
 | A `4xx` reply to `RCPT` | A `transient` rejection of the recipient |
+| A `530`, `534`, `535`, or `538` reply to `RCPT` | `provider_unavailable` with the reason `auth_failed` |
+| A `5xx` reply to `RCPT` with an enhanced code 5.7.x, for example `554 5.7.1 relay access denied` | `provider_unavailable` with the reason `policy_refused`. The relay or the account refuses, not the recipient. The worker tries again |
 | A `5xx` reply to `RCPT` with the code 5.1.1, 5.1.2, 5.1.3, 5.1.6, or 5.1.10 | A `mailbox_gone` rejection |
-| Another `5xx` reply to `RCPT` | A `permanent` rejection. A policy refusal such as 5.7.1 is not a bad address, so it makes no suppression |
+| Another `5xx` reply to `RCPT` | A `permanent` rejection |
+| A `5xx` reply to `AUTH` | `provider_unavailable` with the reason `auth_failed` |
+| A `4xx` reply to `AUTH`, a reset connection, a timeout, or an end of file at `AUTH` | `transient`, with the reason `temporary_failure`, `connection_failed`, or `timeout` |
 | A `5xx` reply to `MAIL`, `DATA`, or the end of data | `permanent` |
 | The `SIZE` value of the server is less than the message | `permanent` with the reason `message_too_large`, and no `DATA` |
 

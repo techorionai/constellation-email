@@ -537,19 +537,34 @@ func TestSendI12_Retention(t *testing.T) {
 	if n := count(t, srv, `SELECT count(*) FROM message_recipients`); n != 1 {
 		t.Fatalf("recipients = %d", n)
 	}
+	// R8: a message that still waits for a send is not deleted, also if its send
+	// time is old.
+	open := contentRequest("i12-open-" + token8(t))
+	open["sendAt"] = time.Now().Add(5 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	var openMsg sentMessage
+	if resp := postMessage(t, srv, senderToken(t), open, ""); resp.Status != http.StatusAccepted {
+		t.Fatalf("status = %d, body = %s", resp.Status, resp.Body)
+	} else {
+		resp.JSON(t, &openMsg)
+	}
 	pool := srv.Pool(t)
 	for _, q := range []string{
 		`UPDATE messages SET send_at = now() - interval '2 hours'`,
+		`UPDATE messages SET state = 'sent' WHERE id = '` + m.ID + `'`,
 		`UPDATE idempotency_keys SET created_at = now() - interval '2 hours'`,
 	} {
 		if _, err := pool.Exec(context.Background(), q); err != nil {
 			t.Fatal(err)
 		}
 	}
-	waitCount(t, srv, 0, `SELECT count(*) FROM messages`)
+	waitCount(t, srv, 1, `SELECT count(*) FROM messages`)
 	waitCount(t, srv, 0, `SELECT count(*) FROM idempotency_keys`)
-	if n := count(t, srv, `SELECT count(*) FROM message_recipients`); n != 0 {
-		t.Fatalf("recipients = %d, want 0", n)
+	time.Sleep(settle)
+	if n := count(t, srv, `SELECT count(*) FROM messages WHERE id = '`+openMsg.ID+`' AND state = 'queued'`); n != 1 {
+		t.Fatalf("the queued message was deleted or changed, count = %d", n)
+	}
+	if n := count(t, srv, `SELECT count(*) FROM message_recipients`); n != 1 {
+		t.Fatalf("recipients = %d, want 1 (the queued message)", n)
 	}
 	if score() {
 		t.Fatal("the queue entry stays")
@@ -923,5 +938,42 @@ func TestSendI23_HeaderInjection(t *testing.T) {
 		if bytes.Contains(r.Raw, []byte("evil.example")) {
 			t.Fatal("Mailpit has a message with the injected header")
 		}
+	}
+}
+
+// I24 (R13): an admin deletes the sender rule of an app. A message of the app that
+// waits in the queue fails at send time with permanent_rejection, and Mailpit gets
+// nothing.
+func TestSendI24_RuleDeletedWhileQueued(t *testing.T) {
+	srv := started(t)
+	admin := adminToken(t)
+	resp := createRule(t, srv, admin, "sender", "domain", okDomain)
+	wantStatus(t, "rule", resp, http.StatusCreated)
+	var r rule
+	resp.JSON(t, &r)
+	subject := "i24-" + token8(t)
+	body := contentRequest(subject)
+	body["sendAt"] = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	m := mustSend(t, srv, body)
+	wantStatus(t, "delete the rule", srv.Do(t, http.MethodDelete, "/v1/sender-rules/"+r.ID, admin, nil), http.StatusNoContent)
+	// Make the message due now.
+	if _, err := srv.Pool(t).Exec(context.Background(),
+		`UPDATE messages SET send_at = now(), next_attempt_at = now() WHERE id = $1`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	valkey := env.ValkeyAdmin(t)
+	cmd := valkey.B().Arbitrary("ZADD").Keys("email:sendq").Args("XX", strconv.FormatInt(time.Now().UnixMilli(), 10), m.ID).Build()
+	if err := valkey.Do(context.Background(), cmd).Error(); err != nil {
+		t.Fatal(err)
+	}
+	got := waitStatus(t, srv, m.ID, "failed", 30*time.Second)
+	if got.FailureCode == nil || *got.FailureCode != "permanent_rejection" {
+		t.Fatalf("failure code = %v, want permanent_rejection", got.FailureCode)
+	}
+	time.Sleep(settle)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if msgs, err := env.Mailpit.MessagesWithSubject(ctx, subject); err != nil || len(msgs) != 0 {
+		t.Fatalf("mailpit has %d messages, error = %v", len(msgs), err)
 	}
 }

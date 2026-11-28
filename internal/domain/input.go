@@ -3,6 +3,7 @@ package domain
 import (
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -106,9 +107,12 @@ func (in NewMessageInput) Validate() *Violation {
 	return newViolation(CodeValidationFailed, errs)
 }
 
+// checkThreadingID checks one message ID. The ID is one token with no space.
+// The folding of BuildMessage puts it on a line of its own, with a space before
+// it, so it has 997 octets or less.
 func checkThreadingID(ptr, v string) []FieldError {
-	if err := CheckHeaderValue(v); err != nil {
-		return []FieldError{{Field: ptr, Code: CodeInvalidValue, Message: "The message ID must have 1 to 998 characters and no control character."}}
+	if err := CheckHeaderValue(v); err != nil || len(v) > MaxHeaderLine-1 || strings.ContainsAny(v, " ") {
+		return []FieldError{{Field: ptr, Code: CodeInvalidValue, Message: "The message ID must have 1 to 997 octets, no space, and no control character."}}
 	}
 	return nil
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/techorionai/constellation-email/internal/app/worker"
 	"github.com/techorionai/constellation-email/internal/domain"
 	"github.com/techorionai/constellation-email/internal/ports/messages"
+	"github.com/techorionai/constellation-email/internal/ports/senderrules"
 	"github.com/techorionai/constellation-email/internal/ports/suppressions"
 )
 
@@ -42,7 +43,27 @@ func (r supRepo) List(context.Context, suppressions.Filter, *suppressions.Cursor
 }
 func (r supRepo) Unavailable(error) bool { return false }
 
+// ruleRepo is a sender rule store with a list that a test can change.
+type ruleRepo struct{ rules *[]domain.SenderRule }
+
+func (r ruleRepo) Insert(context.Context, domain.SenderRule) error { return nil }
+func (r ruleRepo) Delete(context.Context, string) (domain.SenderRule, error) {
+	return domain.SenderRule{}, senderrules.ErrNotFound
+}
+
+func (r ruleRepo) List(_ context.Context, f senderrules.Filter, _ *senderrules.Cursor, _ int) ([]domain.SenderRule, error) {
+	var out []domain.SenderRule
+	for _, rule := range *r.rules {
+		if f.App == "" || rule.App == f.App {
+			out = append(out, rule)
+		}
+	}
+	return out, nil
+}
+func (r ruleRepo) Unavailable(error) bool { return false }
+
 type fixture struct {
+	rules  []domain.SenderRule
 	store  *memory.Messages
 	queue  *memory.Queue
 	sender *memorysender.Sender
@@ -53,13 +74,14 @@ type fixture struct {
 func newFixture(t *testing.T, suppressed ...string) *fixture {
 	t.Helper()
 	f := &fixture{store: memory.NewMessages(), queue: memory.NewQueue(), sender: &memorysender.Sender{}, clock: now}
+	f.rules = []domain.SenderRule{{ID: "r1", App: "helpdesk", Kind: domain.KindDomain, Value: "example.test"}}
 	set := map[string]bool{}
 	for _, a := range suppressed {
 		set[domain.AddressKey(a)] = true
 	}
 	n := 0
 	w, err := worker.New(worker.Deps{
-		Messages: f.store, Suppressions: supRepo{set}, Queue: f.queue, Sender: f.sender, Tx: &platformmock.Transactor{},
+		Messages: f.store, Suppressions: supRepo{set}, Rules: ruleRepo{&f.rules}, Queue: f.queue, Sender: f.sender, Tx: &platformmock.Transactor{},
 		Provider: "memory", Policy: domain.RetryPolicy{Base: 30 * time.Second, Max: 30 * time.Minute, Attempts: 8, MaxAge: 12 * time.Hour},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return f.clock },
 		NewID: func() string { n++; return "sup-" + strconv.Itoa(n) }, Rand: func() float64 { return 0.5 },

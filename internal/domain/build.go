@@ -18,8 +18,87 @@ import (
 // address.
 var ErrBuild = errors.New("the message cannot be built")
 
-func buildErr(field string, err error) error {
-	return fmt.Errorf("%w: %s: %w", ErrBuild, field, err)
+// BuildError is the error of BuildMessage. It names the field and has no value
+// of the message. It matches ErrBuild with errors.Is.
+type BuildError struct {
+	Field string
+	Err   error
+}
+
+func (e *BuildError) Error() string { return fmt.Sprintf("%s: %s: %s", ErrBuild, e.Field, e.Err) }
+
+// Unwrap returns ErrBuild and the cause.
+func (e *BuildError) Unwrap() []error { return []error{ErrBuild, e.Err} }
+
+func buildErr(field string, err error) error { return &BuildError{Field: field, Err: err} }
+
+// BuildViolation makes the violation validation_failed for an error of
+// BuildMessage. It returns nil if err is not a BuildError.
+func BuildViolation(err error) *Violation {
+	var be *BuildError
+	if !errors.As(err, &be) {
+		return nil
+	}
+	ptr := map[string]string{
+		"from": "/from", "replyTo": "/replyTo", "fromName": "/fromName", "recipient": "/to", "to": "/to",
+		"cc": "/cc", "subject": "/content/subject", "inReplyTo": "/threading/inReplyTo", "references": "/threading/references",
+		"text": "/content/text", "body": "/content",
+	}[be.Field]
+	if ptr == "" {
+		ptr = "/"
+	}
+	return newViolation(CodeValidationFailed, []FieldError{{
+		Field: ptr, Code: CodeInvalidValue, Message: "The value cannot go in a mail header. A header line has a maximum of 998 octets, with the name of the header.",
+	}})
+}
+
+// MaxHeaderLine is the largest length of a line in the header, in octets, with
+// no CRLF (RFC 5322, section 2.1.1). BuildMessage folds the lines at foldWidth
+// where a space allows it.
+const (
+	MaxHeaderLine = 998
+	foldWidth     = 78
+)
+
+// foldHeader gives the header line of a name and a value with the folding of
+// RFC 5322 (section 2.2.3): a CRLF is put before a space, so that a line has
+// foldWidth octets or less where possible. It returns an error if a line is
+// longer than MaxHeaderLine octets.
+func foldHeader(name, value string) (string, error) {
+	value = strings.ReplaceAll(value, "\r\n ", " ")
+	value = strings.TrimRight(value, " ")
+	var (
+		out  strings.Builder
+		line = len(name) + 1
+		long = line
+	)
+	out.WriteString(name + ":")
+	rest := " " + value
+	for rest != "" {
+		// A part is the spaces and the word after them.
+		i := 0
+		for i < len(rest) && rest[i] == ' ' {
+			i++
+		}
+		j := strings.IndexByte(rest[i:], ' ')
+		if j < 0 {
+			j = len(rest) - i
+		}
+		part := rest[:i+j]
+		rest = rest[i+j:]
+		if line > 0 && line+len(part) > foldWidth {
+			out.WriteString("\r\n")
+			line = 0
+		}
+		out.WriteString(part)
+		line += len(part)
+		long = max(long, line)
+	}
+	out.WriteString("\r\n")
+	if long > MaxHeaderLine {
+		return "", errHeaderLine
+	}
+	return out.String(), nil
 }
 
 // MessageIDHeaderOf returns the Message-ID header that the service makes for a
@@ -95,30 +174,40 @@ func BuildMessage(m Message, now time.Time) ([]byte, error) {
 	}
 
 	var buf bytes.Buffer
-	h := func(name, value string) { buf.WriteString(name + ": " + value + "\r\n") }
+	var headerErr error
+	h := func(field, name, value string) {
+		line, err := foldHeader(name, value)
+		if err != nil && headerErr == nil {
+			headerErr = buildErr(field, err)
+		}
+		buf.WriteString(line)
+	}
 	from := mail.Address{Name: m.FromName, Address: string(m.From)}
-	h("From", from.String())
-	h("To", strings.Join(to, ", "))
+	h("from", "From", from.String())
+	h("to", "To", strings.Join(to, ", "))
 	if len(cc) > 0 {
-		h("Cc", strings.Join(cc, ", "))
+		h("cc", "Cc", strings.Join(cc, ", "))
 	}
 	if m.ReplyTo != "" {
-		h("Reply-To", string(m.ReplyTo))
+		h("replyTo", "Reply-To", string(m.ReplyTo))
 	}
-	h("Subject", mime.QEncoding.Encode("utf-8", m.Subject))
-	h("Date", now.UTC().Format(time.RFC1123Z))
-	h("Message-ID", messageID)
+	h("subject", "Subject", mime.QEncoding.Encode("utf-8", m.Subject))
+	h("date", "Date", now.UTC().Format(time.RFC1123Z))
+	h("messageId", "Message-ID", messageID)
 	if m.InReplyTo != "" {
-		h("In-Reply-To", m.InReplyTo)
+		h("inReplyTo", "In-Reply-To", m.InReplyTo)
 	}
 	if len(m.References) > 0 {
-		h("References", strings.Join(m.References, " "))
+		h("references", "References", strings.Join(m.References, " "))
 	}
-	h("MIME-Version", "1.0")
+	h("mimeVersion", "MIME-Version", "1.0")
+	if headerErr != nil {
+		return nil, headerErr
+	}
 
 	if m.HTML == nil {
-		h("Content-Type", `text/plain; charset="utf-8"`)
-		h("Content-Transfer-Encoding", "quoted-printable")
+		h("contentType", "Content-Type", `text/plain; charset="utf-8"`)
+		h("contentType", "Content-Transfer-Encoding", "quoted-printable")
 		buf.WriteString("\r\n")
 		if err := writeQP(&buf, m.Text); err != nil {
 			return nil, buildErr("text", err)
@@ -126,7 +215,7 @@ func BuildMessage(m Message, now time.Time) ([]byte, error) {
 		return buf.Bytes(), nil
 	}
 	mw := multipart.NewWriter(&buf)
-	h("Content-Type", `multipart/alternative; boundary="`+mw.Boundary()+`"`)
+	h("contentType", "Content-Type", `multipart/alternative; boundary="`+mw.Boundary()+`"`)
 	buf.WriteString("\r\n")
 	for _, part := range []struct{ typ, body string }{{"text/plain", m.Text}, {"text/html", *m.HTML}} {
 		pw, err := mw.CreatePart(textproto.MIMEHeader{

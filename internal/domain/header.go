@@ -35,4 +35,6 @@ const (
 	errHeaderInvalid headerError = "the header value is not valid UTF-8"
 	errHeaderLong    headerError = "the header value is longer than 998 characters"
 	errHeaderControl headerError = "the header value has a control character"
+	errHeaderLine    headerError = "a header line is longer than 998 octets"
+	errThreadingID   headerError = "the message ID has a space or is longer than 997 octets"
 )

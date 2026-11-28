@@ -67,6 +67,8 @@ const (
 	ReasonTimeout          = "timeout"
 	ReasonTLSFailed        = "tls_failed"
 	ReasonAuthFailed       = "auth_failed"
+	ReasonPolicyRefused    = "policy_refused"
+	ReasonSenderNotAllowed = "sender_not_allowed"
 	ReasonMessageRejected  = "message_rejected"
 	ReasonMessageTooLarge  = "message_too_large"
 	ReasonTemporary        = "temporary_failure"

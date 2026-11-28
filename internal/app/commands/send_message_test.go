@@ -21,6 +21,10 @@ import (
 	"github.com/techorionai/constellation-email/internal/ports/idempotency"
 )
 
+// testMaxMessageBytes is the size limit of the test provider. It is the
+// minimum limit of the service (decision D27).
+const testMaxMessageBytes = 4 << 20
+
 var sender = auth.Principal{ID: "helpdesk-svc", Type: auth.PrincipalService, App: "helpdesk"}
 
 type sendFixture struct {
@@ -51,7 +55,7 @@ func newSendFixture(t *testing.T) *sendFixture {
 	base := commands.Base{Tx: f.tx, Audit: f.audit, Refusals: refusals, Log: log, Now: now}
 	f.send, err = commands.NewSendMessage(commands.SendMessageDeps{
 		Base: base, Messages: f.messages, Idempotency: f.idem, Templates: tplRepo{f.mem}, Rules: ruleRepo{f.mem},
-		Suppressions: supRepo{f.mem}, Queue: f.queue, Events: f.events,
+		Suppressions: supRepo{f.mem}, Queue: f.queue, Events: f.events, MaxMessageBytes: testMaxMessageBytes,
 	})
 	if err != nil {
 		t.Fatal(err)

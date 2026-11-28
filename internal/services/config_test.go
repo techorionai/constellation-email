@@ -44,6 +44,7 @@ func TestU14_ConfigChecks(t *testing.T) {
 		{"unknown TLS mode", map[string]string{"EMAIL_SMTP__TLS": "ssl3"}, []string{"EMAIL_SMTP__TLS"}},
 		{"auth with TLS none", map[string]string{"EMAIL_SMTP__TLS": "none", "EMAIL_SMTP__ALLOW_INSECURE": "true", "EMAIL_SMTP__USERNAME": "u"}, []string{"EMAIL_SMTP__USERNAME"}},
 		{"lease shorter than the timeout", map[string]string{"EMAIL_WORKER__LEASE": "20s"}, []string{"EMAIL_WORKER__LEASE"}},
+		{"timeout of 0 uses the default of 30s, so a lease of 20s is too short", map[string]string{"EMAIL_SMTP__TIMEOUT": "0s", "EMAIL_WORKER__LEASE": "20s"}, []string{"EMAIL_WORKER__LEASE"}},
 		{"max age equal to the retention period", map[string]string{"EMAIL_WORKER__MAX_AGE": "24h"}, []string{"EMAIL_WORKER__MAX_AGE", "RETENTION__MESSAGES__PERIOD"}},
 		{"max age of 30 minutes", map[string]string{"EMAIL_WORKER__MAX_AGE": "30m"}, []string{"EMAIL_WORKER__MAX_AGE"}},
 		{"pool too small for the workers", map[string]string{"EMAIL_DATABASE__MAX_CONNS": "12"}, []string{"EMAIL_DATABASE__MAX_CONNS"}},

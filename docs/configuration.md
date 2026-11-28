@@ -39,7 +39,7 @@ The start fails before any connection if one of these checks fails. Each error n
 - `EMAIL_WORKER__MAX_AGE` is not less than the retention period of the messages.
 - `EMAIL_DATABASE__MAX_CONNS` is less than 10 plus the number of workers.
 
-After the connection, the start also fails if the provider cannot read its secret, or if the limits of the provider are too low. The provider must send to 50 recipients and send 4 MiB or more.
+After the connection, the start also fails if the provider cannot read its secret, or if the limits of the provider are too low. The provider must send to 50 recipients and send 4 MiB or more. A send gives 413 `content_too_large` if the built message is larger than the limit of the provider. The default limit of the SMTP provider (10 MiB) lets a message with 2 MiB of text and 2 MiB of HTML pass, also with the quoted-printable encoding. A lower limit gives 413 for such a message. The lease of the worker must be more than the time limit of the provider plus a margin. A time limit of `0` means the default of 30 seconds.
 
 ## The audience
 

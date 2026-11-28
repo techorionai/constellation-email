@@ -295,7 +295,8 @@ func (r *Messages) Pending(ctx context.Context, after domain.MessageID, limit in
 // recipients go with them.
 func (r *Messages) DeleteBefore(ctx context.Context, t time.Time, limit int) ([]domain.MessageID, error) {
 	rows, err := clientpg.Conn(ctx, r.d.Pool).Query(ctx, `
-		DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE send_at < $1 ORDER BY send_at LIMIT $2)
+		DELETE FROM messages WHERE id IN (
+			SELECT id FROM messages WHERE send_at < $1 AND state NOT IN ('queued', 'sending') ORDER BY send_at LIMIT $2)
 		RETURNING id`, micro(t), limit)
 	if err != nil {
 		return nil, wrap("delete messages", messages.ErrUnavailable, err)
@@ -321,14 +322,23 @@ func (r *Messages) WriteResult(ctx context.Context, o domain.SendOutcome) error 
 		tag, err := conn.Exec(ctx, `
 			UPDATE messages SET state = $2, attempts = $3, next_attempt_at = $4, sent_at = $5, failure_code = $6,
 				provider = $7, provider_message_id = $8, message_id_header = $9, updated_at = $10
-			WHERE id = $1`,
+			WHERE id = $1 AND state IN ('queued', 'sending') AND attempts BETWEEN $3 - 1 AND $3`,
 			string(m.ID), string(m.State), m.Attempts, micro(m.NextAttemptAt), microPtr(m.SentAt), nullable(m.FailureCode),
 			nullable(m.Ref.Provider), nullable(m.Ref.ID), nullable(m.MessageIDHeader), micro(m.UpdatedAt))
 		if err != nil {
 			return wrap("update message", messages.ErrUnavailable, err)
 		}
 		if tag.RowsAffected() != 1 {
-			return messages.ErrNotFound
+			// No row matched. The message does not exist, or it is final, or
+			// another attempt has it now (decision D10).
+			var exists bool
+			if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM messages WHERE id = $1)`, string(m.ID)).Scan(&exists); err != nil {
+				return wrap("check message", messages.ErrUnavailable, err)
+			}
+			if !exists {
+				return messages.ErrNotFound
+			}
+			return messages.ErrStale
 		}
 		batch := &pgx.Batch{}
 		for i, rc := range m.Recipients {

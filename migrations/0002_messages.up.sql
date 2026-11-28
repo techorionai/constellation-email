@@ -53,3 +53,7 @@ CREATE TABLE idempotency_keys (
 );
 
 CREATE INDEX idempotency_keys_created_at_idx ON idempotency_keys (created_at);
+
+-- The retention job deletes the rows with a subquery on the key column
+-- message_id. Without this index, each batch scans the table.
+CREATE INDEX idempotency_keys_message_id_idx ON idempotency_keys (message_id);

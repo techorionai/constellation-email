@@ -118,8 +118,15 @@ func (s *Messages) WriteResult(_ context.Context, o domain.SendOutcome) error {
 			return err
 		}
 	}
-	if _, ok := s.byID[o.Message.ID]; !ok {
+	cur, ok := s.byID[o.Message.ID]
+	if !ok {
 		return messages.ErrNotFound
+	}
+	// The same rule as the PostgreSQL store: write only to a message that is
+	// open and has the attempt number of the outcome, or the number before it.
+	if (cur.State != domain.StateQueued && cur.State != domain.StateSending) ||
+		cur.Attempts < o.Message.Attempts-1 || cur.Attempts > o.Message.Attempts {
+		return messages.ErrStale
 	}
 	s.byID[o.Message.ID] = clone(o.Message)
 	s.events = append(s.events, o.Events...)
@@ -196,7 +203,8 @@ func (s *Messages) DeleteBefore(_ context.Context, t time.Time, limit int) ([]do
 	defer s.mu.Unlock()
 	var out []domain.MessageID
 	for id, m := range s.byID {
-		if m.SendAt.Before(t) && len(out) < limit {
+		open := m.State == domain.StateQueued || m.State == domain.StateSending
+		if m.SendAt.Before(t) && !open && len(out) < limit {
 			delete(s.byID, id)
 			out = append(out, id)
 		}
@@ -325,6 +333,20 @@ func (s *Idempotency) SetInProgress(k idempotency.Key) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.inProgress[k] = true
+}
+
+// Lookup reads the key.
+func (s *Idempotency) Lookup(_ context.Context, k idempotency.Key, hash []byte) (idempotency.Result, domain.MessageID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.keys[k]
+	switch {
+	case !ok:
+		return idempotency.NotFound, "", nil
+	case bytes.Equal(e.hash, hash):
+		return idempotency.SameRequest, e.id, nil
+	}
+	return idempotency.OtherRequest, e.id, nil
 }
 
 // Insert adds the key.

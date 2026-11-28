@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/techorionai/constellation-email/internal/app/sendercheck"
 	apperrors "github.com/techorionai/constellation-email/internal/common/errors"
 	"github.com/techorionai/constellation-email/internal/domain"
 	"github.com/techorionai/constellation-email/internal/ports/idempotency"
@@ -29,6 +30,9 @@ const (
 	CodeSenderNotAllowed      = "sender_not_allowed"
 	CodeIdempotencyKeyReused  = "idempotency_key_reused"
 	CodeIdempotencyInProgress = "idempotency_request_in_progress"
+	// CodeContentTooLarge is the code of the 413 Problem of a message that is
+	// larger than the limit of the provider after the encoding.
+	CodeContentTooLarge = "content_too_large"
 )
 
 // TargetMessage is the target type of the audit entry of a send.
@@ -46,6 +50,11 @@ type SendMessageDeps struct {
 	Rules        senderrules.Repository
 	Suppressions suppressions.Repository
 	Queue        sendqueue.Queue
+	// MaxMessageBytes is the largest size of a built message that the provider
+	// accepts (Capabilities.MaxMessageBytes of the sender port). The command
+	// refuses a larger message with 413, so that the service does not accept a
+	// message that the worker cannot send.
+	MaxMessageBytes int
 	// Events writes the event of a message that no provider call follows.
 	Events outbox.Writer
 	// NotifyEvents tells the event relay about a new row. It runs after the
@@ -57,6 +66,9 @@ func (d *SendMessageDeps) check() error {
 	if d.Messages == nil || d.Idempotency == nil || d.Templates == nil || d.Rules == nil || d.Suppressions == nil ||
 		d.Queue == nil || d.Events == nil {
 		return errors.New("make the send command: the stores, the queue, and the event writer are required")
+	}
+	if d.MaxMessageBytes <= 0 {
+		return errors.New("make the send command: the message size limit of the provider is required")
 	}
 	if d.NotifyEvents == nil {
 		d.NotifyEvents = func() {}
@@ -109,13 +121,42 @@ func (h *SendMessageHandler) failure(ctx context.Context, err error) error {
 	return h.d.failure(ctx, "message", err, unavailable)
 }
 
-// Execute checks the request, applies the sender rules, renders the template,
-// marks the suppressed recipients, and stores the message with its audit entry
-// in one transaction. After the commit it puts the message in the queue
-// (decision D15).
+// replay returns the first message of a request that has the same idempotency
+// key. The first step of Execute calls it, so that a retry of an accepted
+// request gets the first result also if the rules, the templates, or the
+// suppressions changed since then. The second result is false if the key is new.
+func (h *SendMessageHandler) replay(ctx context.Context, cmd SendMessage) (domain.Message, bool, error) {
+	p := cmd.Principal
+	if cmd.IdempotencyKey == "" || p.App == "" {
+		return domain.Message{}, false, nil
+	}
+	res, first, err := h.d.Idempotency.Lookup(ctx, idempotency.Key{App: p.App, Key: cmd.IdempotencyKey}, cmd.RequestHash)
+	switch {
+	case err != nil:
+		return domain.Message{}, false, h.failure(ctx, err)
+	case res == idempotency.OtherRequest:
+		h.refuse(ctx, p, CodeIdempotencyKeyReused)
+		return domain.Message{}, false, apperrors.NewProblem(http.StatusUnprocessableEntity, CodeIdempotencyKeyReused, "The idempotency key was used with another request.")
+	case res != idempotency.SameRequest:
+		return domain.Message{}, false, nil
+	}
+	m, err := h.d.Messages.Get(ctx, first)
+	if err != nil {
+		return domain.Message{}, false, h.failure(ctx, err)
+	}
+	return m, true, nil
+}
+
+// Execute checks the idempotency key, checks the request, applies the sender
+// rules, renders the template, marks the suppressed recipients, and stores the
+// message with its audit entry in one transaction. After the commit it puts the
+// message in the queue (decision D15).
 func (h *SendMessageHandler) Execute(ctx context.Context, cmd SendMessage) (domain.Message, error) {
 	p := cmd.Principal
 	now := timestamp(h.d.Now)
+	if first, ok, err := h.replay(ctx, cmd); err != nil || ok {
+		return first, err
+	}
 	if v := cmd.Input.Validate(); v != nil {
 		h.refuse(ctx, p, v.Code)
 		return domain.Message{}, violation(v)
@@ -142,6 +183,9 @@ func (h *SendMessageHandler) Execute(ctx context.Context, cmd SendMessage) (doma
 		return domain.Message{}, fmt.Errorf("make the message ID: %w", err)
 	}
 	m := newMessage(domain.MessageID(id), p.App, cmd.Input, content, templateKey, sendAt, now)
+	if err := h.checkBuild(ctx, p, m, now); err != nil {
+		return domain.Message{}, err
+	}
 	suppressedSet, err := h.suppressedSet(ctx, m)
 	if err != nil {
 		return domain.Message{}, err
@@ -229,6 +273,27 @@ func (h *SendMessageHandler) Execute(ctx context.Context, cmd SendMessage) (doma
 
 var errRefused = errors.New("the request is refused")
 
+// checkBuild builds the message as a dry run. A message that BuildMessage refuses
+// (for example a header line of more than 998 octets) gives 422. A message that
+// is larger than the limit of the provider gives 413. The worker builds the same
+// message later, so it never fails for these reasons.
+func (h *SendMessageHandler) checkBuild(ctx context.Context, p auth.Principal, m domain.Message, now time.Time) error {
+	raw, err := domain.BuildMessage(m, now)
+	if err != nil {
+		v := domain.BuildViolation(err)
+		if v == nil {
+			return fmt.Errorf("build the message: %w", err)
+		}
+		h.refuse(ctx, p, v.Code)
+		return violation(v)
+	}
+	if len(raw) > h.d.MaxMessageBytes {
+		h.refuse(ctx, p, CodeContentTooLarge)
+		return apperrors.NewProblem(http.StatusRequestEntityTooLarge, CodeContentTooLarge, "The message is larger than the provider accepts.")
+	}
+	return nil
+}
+
 // checkSender checks the app claim of the principal and the sender rules of the
 // app. One error covers both cases, so that a caller cannot find out which rule
 // failed.
@@ -237,30 +302,11 @@ func (h *SendMessageHandler) checkSender(ctx context.Context, p auth.Principal, 
 		h.refuse(ctx, p, CodeSenderNotAllowed)
 		return apperrors.NewProblem(http.StatusUnprocessableEntity, CodeSenderNotAllowed, "The sender is not allowed for this app.")
 	}
-	if p.App == "" {
-		return notAllowed()
-	}
-	var (
-		rules  []domain.SenderRule
-		cursor *senderrules.Cursor
-	)
-	for {
-		page, err := h.d.Rules.List(ctx, senderrules.Filter{App: p.App}, cursor, 201)
-		if err != nil {
-			return h.failure(ctx, err)
-		}
-		more := len(page) > 200
-		if more {
-			page = page[:200]
-		}
-		rules = append(rules, page...)
-		if !more {
-			break
-		}
-		last := page[len(page)-1]
-		cursor = &senderrules.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
-	}
-	if !domain.SenderAllowed(rules, from) {
+	allowed, err := sendercheck.Allowed(ctx, h.d.Rules, p.App, from)
+	switch {
+	case err != nil:
+		return h.failure(ctx, err)
+	case !allowed:
 		return notAllowed()
 	}
 	return nil

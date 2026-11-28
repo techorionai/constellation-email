@@ -8,7 +8,7 @@ The service runs 6 retention jobs. Each job has a period and an interval. The de
 | `EVENT_STREAM` | The old entries of the event stream | 72 hours |
 | `AUDIT_OUTBOX` | The published rows of the audit outbox | 168 hours |
 | `AUDIT_STREAM` | The old entries of the audit stream | 168 hours |
-| `MESSAGES` | Each message and its recipients, and its entry in the queue. The period counts from the send time | 24 hours |
+| `MESSAGES` | Each message and its recipients, and its entry in the queue. The period counts from the send time. A message in the state `queued` or `sending` is not deleted | 24 hours |
 | `IDEMPOTENCY_KEYS` | The idempotency keys | 24 hours |
 
 The templates, the sender rules, and the suppressions are not deleted automatically. A person with the right permission deletes them with the API.

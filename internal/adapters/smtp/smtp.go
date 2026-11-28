@@ -34,6 +34,8 @@ const (
 
 // Limits of the config.
 const (
+	// DefaultTimeout is the time limit of one send when the config has 0.
+	DefaultTimeout     = 30 * time.Second
 	MinTimeout         = time.Second
 	MaxTimeout         = 120 * time.Second
 	MinMaxMessageBytes = 4 << 20
@@ -85,7 +87,7 @@ type Problem struct {
 // zero size are the defaults.
 func (c Config) Problems() []Problem {
 	if c.Timeout == 0 {
-		c.Timeout = 30 * time.Second
+		c.Timeout = DefaultTimeout
 	}
 	if c.MaxMessageBytes == 0 {
 		c.MaxMessageBytes = 10 << 20
@@ -129,7 +131,7 @@ func New(cfg Config) (*Sender, error) {
 		return nil, errors.Join(errs...)
 	}
 	if cfg.Timeout == 0 {
-		cfg.Timeout = 30 * time.Second
+		cfg.Timeout = DefaultTimeout
 	}
 	if cfg.MaxMessageBytes == 0 {
 		cfg.MaxMessageBytes = 10 << 20
@@ -307,10 +309,11 @@ func (s *Sender) Send(ctx context.Context, msg mailsender.OutboundMessage) (doma
 			if ctx.Err() != nil {
 				return domain.SendResult{}, ctx.Err()
 			}
-			// A failed login is a problem of the configuration or of the
-			// account, whatever the code of the server is.
+			// A 5xx reply to AUTH is a problem of the configuration or of the
+			// account. A 4xx reply, a TLS error, a reset, a timeout, and an end of
+			// file keep the mapping of mapError.
 			var te *textproto.Error
-			if errors.As(err, &te) || !isTLSError(err) {
+			if errors.As(err, &te) && te.Code >= 500 {
 				return domain.SendResult{}, sendErr(domain.FailureProviderUnavailable, domain.ReasonAuthFailed)
 			}
 			return domain.SendResult{}, mapError(ctx, err)
@@ -355,6 +358,27 @@ func (s *Sender) Send(ctx context.Context, msg mailsender.OutboundMessage) (doma
 	return res, nil
 }
 
+// serverPolicy tells whether a 5xx reply is about the server or the account and
+// not about the recipient. These are the codes 530, 534, 535, and 538, and the
+// enhanced status codes 5.7.x (security or policy, for example 554 5.7.1 relay
+// denied).
+func serverPolicy(te *textproto.Error) bool {
+	switch te.Code {
+	case 530, 534, 535, 538:
+		return true
+	}
+	m := enhancedCode.FindStringSubmatch(te.Msg)
+	return m != nil && m[1] == "5" && m[2] == "7"
+}
+
+func mapServerPolicy(te *textproto.Error) error {
+	switch te.Code {
+	case 530, 534, 535, 538:
+		return sendErr(domain.FailureProviderUnavailable, domain.ReasonAuthFailed)
+	}
+	return sendErr(domain.FailureProviderUnavailable, domain.ReasonPolicyRefused)
+}
+
 // mapRecipientError maps the error of RCPT. A reply of the server gives a
 // rejection. Another error is a failure of the send.
 func mapRecipientError(ctx context.Context, err error, to domain.Address) (domain.RecipientRejection, error) {
@@ -363,6 +387,11 @@ func mapRecipientError(ctx context.Context, err error, to domain.Address) (domai
 		switch {
 		case te.Code >= 400 && te.Code < 500:
 			return domain.RecipientRejection{Address: to, Kind: domain.RejectionTransient}, nil
+		case te.Code >= 500 && serverPolicy(te):
+			// A refusal of the relay or of the account is a problem of the
+			// server, not of the recipient. The send fails, and the worker
+			// tries again.
+			return domain.RecipientRejection{}, mapServerPolicy(te)
 		case te.Code >= 500 && mailboxGone(te.Msg):
 			return domain.RecipientRejection{Address: to, Kind: domain.RejectionMailboxGone}, nil
 		case te.Code >= 500:

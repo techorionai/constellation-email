@@ -47,7 +47,7 @@ The permission `email:message:read_all` lets a caller read the messages of all a
 | 404 | `template_not_found`, `sender_rule_not_found`, `suppression_not_found`, `message_not_found` | The resource does not exist. A message of another app gives `message_not_found` |
 | 409 | `template_key_taken`, `sender_rule_exists`, `suppression_exists` | The resource exists |
 | 409 | `idempotency_request_in_progress` | A request with the same `Idempotency-Key` did not finish. The response has `Retry-After: 1` |
-| 413 | `content_too_large` | The body is larger than 2 MiB (8 MiB for the template operations) |
+| 413 | `content_too_large` | The body is larger than 2 MiB (8 MiB for the template operations). A send also gives 413 if the built message, with the encoding and the headers, is larger than the limit of the provider (`MaxMessageBytes`) |
 | 422 | `validation_failed` | A field fails a check. The `errors` list names each field |
 | 422 | `sender_not_allowed` | The caller has no `app` claim, or no sender rule of its app allows `from` |
 | 422 | `template_not_found` | A template send names a key that does not exist |
@@ -94,9 +94,10 @@ A render writes each part into a writer with a limit: 998 characters for the sub
 
 - The body has `template` or `content`. A body with both, or with neither, gives 400 `invalid_request`. A list `to`, `cc`, or `bcc` of more than 50 addresses also gives 400, because the schema of the contract has this limit.
 - The total of `to`, `cc`, and `bcc` is a maximum of 50 addresses. The service checks the total and gives 422 `validation_failed`.
-- A template send has a maximum of 50 variables. A variable name matches `^[A-Za-z][A-Za-z0-9_]{0,63}$`. A value has a maximum of 10000 characters. `references` has a maximum of 100 items of a maximum of 998 characters.
+- A template send has a maximum of 50 variables. A variable name matches `^[A-Za-z][A-Za-z0-9_]{0,63}$`. A value has a maximum of 10000 characters. `references` has a maximum of 100 items. `inReplyTo` and each item of `references` is one message ID with 1 to 997 octets, no space, and no control character.
+- The service writes each header line with the folding of RFC 5322. A line has 78 octets or less where a space allows it, and never more than 998 octets. A value that cannot go in a header line of 998 octets or less, for example a subject of 998 characters with no space, gives 422 `validation_failed`.
 - `sendAt` is the send time. A time in the past, or no time, means now. A time more than 7 days after the request gives 422 `validation_failed`.
-- The caller must have an `app` claim. A sender rule of that app must allow `from`. Otherwise the answer is 422 `sender_not_allowed`. The answer is the same for the two cases.
+- The caller must have an `app` claim. A sender rule of that app must allow `from`. Otherwise the answer is 422 `sender_not_allowed`. The answer is the same for the two cases. The match uses the ASCII case rule only, so a domain with a non-ASCII letter does not match the rule of an ASCII domain. The worker checks the rules again when it sends. If an admin deleted the rule while the message waited in the queue (for example a message with `sendAt`), the message fails with `permanent_rejection` and the provider gets nothing.
 - The service renders a template when it accepts the message, and it keeps the rendered subject and bodies. A later change of the template does not change the message.
 - A recipient that has a suppression gets the state `suppressed`, and the service does not send to it. The check is done at the send request and again when the worker sends.
 
@@ -111,7 +112,7 @@ The header `Idempotency-Key` is optional (1 to 255 printable ASCII characters). 
 | The same key with another body | 422 `idempotency_key_reused` |
 | The first request with the key did not finish in 1 second | 409 `idempotency_request_in_progress` with `Retry-After: 1` |
 
-Two bodies are the same if their JSON data is the same. The order of the keys and the white space do not matter.
+The service reads the key before all other checks. A retry of an accepted request gets the first message, also if a sender rule, a template, or a suppression changed after the first request. Two bodies are the same if their JSON data is the same. The order of the keys and the white space do not matter.
 
 ### Statuses
 

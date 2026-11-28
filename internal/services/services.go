@@ -308,7 +308,7 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	ruleRepo := postgres.NewSenderRules(a.db.Pool)
 	suppressionRepo := postgres.NewSuppressions(a.db.Pool)
 	sendWorker, err := worker.New(worker.Deps{
-		Messages: messageStore, Suppressions: suppressionRepo, Queue: queue, Sender: sender, Tx: tx,
+		Messages: messageStore, Suppressions: suppressionRepo, Rules: ruleRepo, Queue: queue, Sender: sender, Tx: tx,
 		Provider: cfg.Provider, Policy: retryPolicy(cfg.Worker),
 		Concurrency: cfg.Worker.Concurrency, PollInterval: cfg.Worker.PollInterval, Lease: cfg.Worker.Lease,
 		ReconcileInterval: cfg.Worker.ReconcileInterval, Log: log, Now: o.clock, AfterSend: o.afterSend,
@@ -393,6 +393,7 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	sendMessage, err := commands.NewSendMessage(commands.SendMessageDeps{
 		Base: base, Messages: messageStore, Idempotency: idempotencyStore, Templates: templateRepo, Rules: ruleRepo,
 		Suppressions: suppressionRepo, Queue: queue, Events: eventWriter, NotifyEvents: eventsRelay.Notify,
+		MaxMessageBytes: sender.Capabilities().MaxMessageBytes,
 	})
 	if err != nil {
 		return nil, err

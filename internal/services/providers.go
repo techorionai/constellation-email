@@ -72,7 +72,14 @@ func smtpProblems(cfg config.Config) []error {
 	return errs
 }
 
-func smtpTimeout(cfg config.Config) time.Duration { return cfg.SMTP.Timeout }
+// smtpTimeout is the time limit of one send. The adapter uses its default for 0,
+// so the lease check must use the same value.
+func smtpTimeout(cfg config.Config) time.Duration {
+	if cfg.SMTP.Timeout == 0 {
+		return smtpadapter.DefaultTimeout
+	}
+	return cfg.SMTP.Timeout
+}
 
 func buildSMTP(ctx context.Context, cfg config.Config, sec *secrets.Service) (mailsender.Sender, error) {
 	c := smtpConfig(cfg)
