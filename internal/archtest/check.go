@@ -187,7 +187,7 @@ func list(dir string, patterns []string) ([]listedPackage, error) {
 // LayerRule returns the rule of a layer with an allow list.
 func LayerRule(dir string, l Layer) Rule {
 	return Rule{
-		Dir: dir, Module: Module, AllowList: true, Own: l.Own, Modules: l.Modules, Transitive: Transitive, Forbidden: Forbidden,
+		Dir: dir, Module: Module, AllowList: true, Own: l.Own, Modules: l.Modules, Transitive: l.Transitive, Forbidden: Forbidden,
 	}
 }
 

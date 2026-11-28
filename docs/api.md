@@ -55,7 +55,7 @@ The permission `email:message:read_all` lets a caller read the messages of all a
 ## Templates
 
 - The subject and the text use `text/template` syntax. The HTML uses `html/template` syntax, which escapes each value for HTML. The option `missingkey=error` is on.
-- The functions are the standard functions only. The actions `range`, `define`, `template`, and `block` are not permitted.
+- The functions are `and`, `or`, `not`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `len`, `html`, `js`, and `urlquery`. The functions `printf`, `print`, `println`, `index`, `slice`, and `call` are not permitted. The actions `range`, `define`, `template`, and `block` are not permitted.
 - A variable in a template must be in the `variables` list. A variable name matches `^[A-Za-z][A-Za-z0-9_]{0,63}$`. A template has a maximum of 50 variables.
 - The key matches `^[a-z][a-z0-9_.-]{0,63}$`. The `description` has a maximum of 500 characters. The `text` and the `html` have 1 to 1048576 bytes. On create, an empty `html` is an error.
 - A PATCH with `html` set to an empty string deletes the HTML part. A PATCH with `text` set to an empty string gives 422 `validation_failed`. An empty `description` removes the description.

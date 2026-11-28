@@ -105,3 +105,24 @@ func TestHandlersDenyOwn(t *testing.T) {
 		t.Fatalf("violations = %+v", v)
 	}
 }
+
+// R1: the domain and the ports have no transitive modules. A fixture domain
+// package that imports a golang.org/x module fails with the rule of the real
+// domain layer, except for the own package path of the fixture.
+func TestU1f_DomainAndPortsHaveNoTransitiveModules(t *testing.T) {
+	for _, l := range []archtest.Layer{archtest.Domain, archtest.Ports} {
+		if len(l.Transitive) != 0 || len(l.Modules) != 0 {
+			t.Errorf("layer %s must have no modules: %v %v", l.Name, l.Modules, l.Transitive)
+		}
+		r := archtest.LayerRule(root, l)
+		r.Own = append(r.Own, "internal/archtest/testdata")
+		v := mustCheck(t, []string{"./internal/archtest/testdata/xdomain"}, r)
+		if len(v) == 0 || !strings.Contains(v[0].Reason, "not on the allow list") || !strings.HasPrefix(v[0].Dependency, "golang.org/x/") {
+			t.Errorf("layer %s: violations = %+v", l.Name, v)
+		}
+	}
+	// The app layer allows the modules that its dependencies use.
+	if len(archtest.App.Transitive) == 0 {
+		t.Error("the app layer must list its transitive modules")
+	}
+}

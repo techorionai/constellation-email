@@ -273,6 +273,22 @@ func parseError(ptr, name string, err error) FieldError {
 	return FieldError{Field: ptr, Code: CodeInvalidValue, Message: msg}
 }
 
+func unknownVariable(name string) string {
+	return "The " + name + " template uses a variable that is not in the list of variables."
+}
+
+// permittedFunctions are the functions that a template can call. They are the
+// comparison functions, the logic functions, len, and the escape functions. The
+// output of each of them is not larger than a small multiple of its input. The
+// functions printf, print, println, index, slice, and call are not permitted.
+// printf can make a very large output from a small template, and index and
+// slice can read a value that is not in the list of variables.
+var permittedFunctions = map[string]bool{
+	"and": true, "or": true, "not": true,
+	"eq": true, "ne": true, "lt": true, "le": true, "gt": true, "ge": true,
+	"len": true, "html": true, "js": true, "urlquery": true,
+}
+
 func checkTree(ptr, name string, tree *parse.Tree, templateCount int, known map[string]bool) []FieldError {
 	if templateCount > 1 {
 		return []FieldError{{Field: ptr, Code: CodeInvalidValue, Message: "The " + name + " template must not use the define or block action."}}
@@ -287,7 +303,21 @@ func checkTree(ptr, name string, tree *parse.Tree, templateCount int, known map[
 			errs = append(errs, FieldError{Field: ptr, Code: CodeInvalidValue, Message: "The " + name + " template must not use the range, template, define, or block action."})
 		case *parse.FieldNode:
 			if len(n.Ident) != 1 || !known[n.Ident[0]] {
-				errs = append(errs, FieldError{Field: ptr, Code: CodeUnknown, Message: "The " + name + " template uses a variable that is not in the list of variables."})
+				errs = append(errs, FieldError{Field: ptr, Code: CodeUnknown, Message: unknownVariable(name)})
+			}
+		case *parse.VariableNode:
+			// $ is the data. $.Name is a field of the data. $x is a variable
+			// that the template declares, and it has no field.
+			if n.Ident[0] == "$" && len(n.Ident) == 2 {
+				if !known[n.Ident[1]] {
+					errs = append(errs, FieldError{Field: ptr, Code: CodeUnknown, Message: unknownVariable(name)})
+				}
+			} else if len(n.Ident) != 1 {
+				errs = append(errs, FieldError{Field: ptr, Code: CodeUnknown, Message: unknownVariable(name)})
+			}
+		case *parse.IdentifierNode:
+			if !permittedFunctions[n.Ident] {
+				errs = append(errs, FieldError{Field: ptr, Code: CodeInvalidValue, Message: "The " + name + " template uses a function that is not permitted."})
 			}
 		}
 	})

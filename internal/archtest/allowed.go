@@ -6,8 +6,7 @@ const Module = "github.com/techorionai/constellation-email"
 // Layer is the import rule of one layer that has an allow list. A package of the
 // layer can import only the standard library (except net/smtp), the own
 // packages in Own, and the modules in Modules. The go list check also allows
-// the modules in Transitive, because they are the dependencies of the modules in
-// Modules.
+// the modules in Transitive of the layer. Only the app layer has such modules.
 type Layer struct {
 	Name string
 	// Patterns are the package patterns of the layer.
@@ -18,27 +17,48 @@ type Layer struct {
 	Own []string
 	// Modules are the modules that the layer can import directly.
 	Modules []string
+	// Transitive are the modules that only the go list check allows, because
+	// they are dependencies of the modules in Modules. It is empty for the
+	// domain and the ports. These 2 layers import the standard library and the
+	// own packages only.
+	Transitive []string
 }
 
 // A person adds a module to this file only if the module is not a provider SDK
 // and not a mail library. The reviewer of the change checks this. A module that
 // is a provider SDK gets an adapter instead, and its prefix goes in Forbidden.
 
-// Transitive are the modules that the modules of the application layer import.
-// They are no provider SDKs. The list has the OpenTelemetry exporters, the
-// Prometheus client, gRPC and protobuf (the OTLP exporters use them), and the
-// helper modules of these.
-var Transitive = []string{
+// appTransitive are the modules that the modules of the application layer
+// import. They are the modules that "go list -deps ./internal/app/..." shows,
+// and they are no provider SDKs. Each entry is one module path, with no wider
+// prefix. A new entry needs a reason in its comment.
+var appTransitive = []string{
+	// Prometheus client and helpers (the platform-go metrics exporter).
 	"github.com/beorn7/perks",
-	"github.com/cenkalti/backoff",
-	"github.com/cespare/xxhash",
-	"github.com/go-logr",
-	"github.com/grpc-ecosystem/grpc-gateway",
+	"github.com/cespare/xxhash/v2",
+	"github.com/prometheus/client_golang",
+	"github.com/prometheus/client_model",
+	"github.com/prometheus/common",
+	"github.com/prometheus/otlptranslator",
+	// Helpers of the OTLP exporters.
+	"github.com/cenkalti/backoff/v5",
+	"github.com/go-logr/logr",
+	"github.com/go-logr/stdr",
+	"github.com/grpc-ecosystem/grpc-gateway/v2",
 	"github.com/munnerz/goautoneg",
-	"github.com/prometheus",
-	"go.opentelemetry.io",
-	"golang.org/x",
-	"google.golang.org/genproto",
+	// OpenTelemetry modules that are not under go.opentelemetry.io/otel.
+	"go.opentelemetry.io/auto/sdk",
+	"go.opentelemetry.io/contrib/bridges/otelslog",
+	"go.opentelemetry.io/contrib/bridges/prometheus",
+	"go.opentelemetry.io/contrib/exporters/autoexport",
+	"go.opentelemetry.io/contrib/instrumentation/runtime",
+	"go.opentelemetry.io/proto/otlp",
+	// gRPC and protobuf (the OTLP gRPC exporters use them).
+	"golang.org/x/net",
+	"golang.org/x/sys",
+	"golang.org/x/text",
+	"google.golang.org/genproto/googleapis/api",
+	"google.golang.org/genproto/googleapis/rpc",
 	"google.golang.org/grpc",
 	"google.golang.org/protobuf",
 }
@@ -68,6 +88,7 @@ var (
 			"go.opentelemetry.io/otel",
 			"github.com/google/uuid",
 		},
+		Transitive: appTransitive,
 	}
 )
 

@@ -95,6 +95,20 @@ func TestI7_AccessControl(t *testing.T) {
 	wantStatus(t, "no token", srv.Do(t, http.MethodGet, "/v1/templates", "", nil), http.StatusUnauthorized)
 	wantStatus(t, "bad token", srv.Do(t, http.MethodGet, "/v1/templates", "not.a.jwt", nil), http.StatusUnauthorized)
 	noMoreAudit(t, audits, 2)
+
+	// R7: the token check runs before the parameter check. A bad path or query
+	// parameter gives 401 with no token and 403 with too few scopes. The denied
+	// attempt of a change writes one audit entry.
+	wantStatus(t, "no token, bad id", srv.Do(t, http.MethodDelete, "/v1/templates/not-a-uuid", "", nil), http.StatusUnauthorized)
+	wantStatus(t, "no token, bad page size", srv.Do(t, http.MethodGet, "/v1/templates?pageSize=-1", "", nil), http.StatusUnauthorized)
+	wantStatus(t, "viewer read, bad page size", srv.Do(t, http.MethodGet, "/v1/templates?pageSize=-1", viewerToken(t), nil), http.StatusBadRequest)
+	noMoreAudit(t, audits, 2)
+	wantStatus(t, "viewer delete, bad id", srv.Do(t, http.MethodDelete, "/v1/templates/not-a-uuid", viewerToken(t), nil), http.StatusForbidden)
+	entries = audited(t, audits, 3)
+	if e := entries[2]; e.Actor != "viewer-svc" || e.Entry.Action != "email:template:delete" || e.Entry.Result != "denied" || e.Entry.Target != nil {
+		t.Fatalf("audit entry = %+v", e)
+	}
+	noMoreAudit(t, audits, 3)
 }
 
 // I9: the message operations return 501 not_implemented after the token check,

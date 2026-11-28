@@ -195,9 +195,13 @@ func (s *Server) Handler() http.Handler {
 		RequestErrorHandlerFunc:  s.requestError,
 		ResponseErrorHandlerFunc: s.responseError,
 	})
+	// The token check is part of the router and not a middleware of the
+	// generated wrapper. The wrapper binds and checks the path and query
+	// parameters before it runs a middleware, so a middleware would let a bad
+	// parameter give 400 before the 401 or 403 and the denied audit entry.
 	api := gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{
+		BaseRouter:       &protectedMux{ServeMux: http.NewServeMux(), protect: s.protect},
 		ErrorHandlerFunc: s.requestError,
-		Middlewares:      []gen.MiddlewareFunc{s.protect},
 	})
 	root := http.Handler(api)
 	if len(s.d.TestRoutes) > 0 {
@@ -209,6 +213,19 @@ func (s *Server) Handler() http.Handler {
 		root = mux
 	}
 	return noStore(s.recoverPanic(limitBody(root)))
+}
+
+// protectedMux is a router that runs the token check, the scope check, and the
+// denied audit before the generated wrapper of each route. The mux sets
+// r.Pattern before it calls the handler, so protect finds the scopes.
+type protectedMux struct {
+	*http.ServeMux
+	protect func(http.Handler) http.Handler
+}
+
+// HandleFunc registers the handler behind the token check.
+func (m *protectedMux) HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request)) {
+	m.ServeMux.Handle(pattern, m.protect(http.HandlerFunc(handler)))
 }
 
 // noStore sets the cache headers of the contract on each response.

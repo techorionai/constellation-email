@@ -49,7 +49,7 @@ In `list-mode: strict`, the allow entry `$gostd` and the deny entry `net/smtp` m
 
 ### Add a module to the allow list
 
-A person adds a module to `internal/archtest/allowed.go` and to the rule `app` of `.golangci.yml` only if the module is not a provider SDK and not a mail library. The reviewer of the change checks this. The list `Transitive` has the modules that the allowed modules import.
+A person adds a module to `internal/archtest/allowed.go` and to the rule `app` of `.golangci.yml` only if the module is not a provider SDK and not a mail library. The reviewer of the change checks this. Only the app layer has the list `Transitive`. It has the exact modules that `go list -deps ./internal/app/...` shows. The domain and the ports have no module and no `Transitive` list, so a `golang.org/x` import there fails the `go list` test and depguard.
 
 ## Startup order
 

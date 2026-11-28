@@ -42,6 +42,20 @@ func TestU8_TemplateParse(t *testing.T) {
 		"block action":            func(in *domain.NewTemplateInput) { in.Text = `{{block "a" .}}x{{end}}` },
 		"variable in the subject": func(in *domain.NewTemplateInput) { in.Subject = "{{.Other}}" },
 		"error in the html":       func(in *domain.NewTemplateInput) { in.HTML = str("<p>{{.Name</p>") },
+		// R6: printf makes a very large output from a small template.
+		"printf in the text":    func(in *domain.NewTemplateInput) { in.Text = `{{printf "%0999999s" ""}}` },
+		"printf in the html":    func(in *domain.NewTemplateInput) { in.HTML = str(`<p>{{printf "%0999999s" ""}}</p>`) },
+		"printf in the subject": func(in *domain.NewTemplateInput) { in.Subject = `{{printf "%0999999s" ""}}` },
+		"print in the text":     func(in *domain.NewTemplateInput) { in.Text = `{{print .Name}}` },
+		"println in the text":   func(in *domain.NewTemplateInput) { in.Text = `{{println .Name}}` },
+		"printf after a pipe":   func(in *domain.NewTemplateInput) { in.Text = `{{.Name | printf "%0999999s"}}` },
+		"printf in an if":       func(in *domain.NewTemplateInput) { in.Text = `{{if printf "%0999999s" ""}}x{{end}}` },
+		// R8: a variable node and the index function.
+		"dollar variable unknown": func(in *domain.NewTemplateInput) { in.Text = "{{$.unknown}}" },
+		"dollar variable deep":    func(in *domain.NewTemplateInput) { in.Text = "{{$.Name.x}}" },
+		"index on dot":            func(in *domain.NewTemplateInput) { in.Text = `{{index . "x"}}` },
+		"slice function":          func(in *domain.NewTemplateInput) { in.Text = `{{slice .Name 1}}` },
+		"call function":           func(in *domain.NewTemplateInput) { in.Text = `{{call .Name}}` },
 	}
 	for name, change := range syntax {
 		in := validInput()
@@ -49,6 +63,14 @@ func TestU8_TemplateParse(t *testing.T) {
 		v := in.Validate()
 		if v == nil || v.Code != domain.CodeTemplateSyntaxInvalid || len(v.Fields) == 0 {
 			t.Errorf("%s: violation = %+v, want template_syntax_invalid with a field", name, v)
+		}
+	}
+	// The permitted functions and the known dollar variable are valid.
+	for _, ok := range []string{`{{$.Name}}`, `{{if eq .Name "a"}}x{{end}}`, `{{len .Name}}`, `{{html .Name}}`, `{{$x := .Name}}{{$x}}`} {
+		in := validInput()
+		in.Text = ok
+		if v := in.Validate(); v != nil {
+			t.Errorf("%s must be valid: %+v", ok, v)
 		}
 	}
 	// The error has the line and no part of the source.
