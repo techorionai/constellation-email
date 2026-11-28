@@ -59,6 +59,10 @@ var fakeModules = []struct{ module, version, sub, pkg string }{
 	{"github.com/jackc/pgx/v5", "v5.0.0", "", "pgx"},
 	{"github.com/wneessen/go-mail", "v0.0.0", "", "mail"},
 	{"github.com/sendgrid/sendgrid-go", "v0.0.0", "", "sendgrid"},
+	{"github.com/mailgun/mailgun-go/v4", "v4.0.0", "", "mailgun"},
+	{"github.com/keighl/postmark", "v0.0.0", "", "postmark"},
+	{"github.com/resend/resend-go/v2", "v2.0.0", "", "resend"},
+	{"gopkg.in/gomail.v2", "v2.0.0", "", "gomail"},
 	{"golang.org/x/text", "v0.0.0", "unicode/norm", "norm"},
 	{"github.com/techorionai/constellation-platform-go", "v0.0.0", "clients/valkey", "valkey"},
 }
@@ -124,6 +128,26 @@ func TestU2_DepguardRules(t *testing.T) {
 		{
 			"a port that imports the AWS SES SDK", "internal/ports/p/p.go",
 			"package p\n\nimport \"github.com/aws/aws-sdk-go-v2/service/sesv2\"\n\n// P is a constant.\nconst P = sesv2.A\n",
+		},
+		{
+			"a handler that imports the SendGrid SDK", "internal/handlers/http/h.go",
+			"package http\n\nimport _ \"github.com/sendgrid/sendgrid-go\"\n\n// X is a constant.\nconst X = 1\n",
+		},
+		{
+			"a handler that imports the Mailgun SDK", "internal/handlers/http/h.go",
+			"package http\n\nimport _ \"github.com/mailgun/mailgun-go/v4\"\n\n// X is a constant.\nconst X = 1\n",
+		},
+		{
+			"a domain file that imports the Postmark SDK", "internal/domain/d.go",
+			"package domain\n\nimport _ \"github.com/keighl/postmark\"\n\n// X is a constant.\nconst X = 1\n",
+		},
+		{
+			"an app file that imports the Resend SDK", "internal/app/a/a.go",
+			"package a\n\nimport _ \"github.com/resend/resend-go/v2\"\n\n// X is a constant.\nconst X = 1\n",
+		},
+		{
+			"a port that imports gomail", "internal/ports/p/p.go",
+			"package p\n\nimport _ \"gopkg.in/gomail.v2\"\n\n// X is a constant.\nconst X = 1\n",
 		},
 		{
 			"a port that imports a module that is not on the allow list", "internal/ports/p/p.go",

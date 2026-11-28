@@ -152,16 +152,27 @@ func TestI11_Retention(t *testing.T) {
 	audits.WaitEvents(3)
 	waitCount(t, first, 3, `SELECT count(*) FROM platform_audit_outbox WHERE published_at IS NOT NULL`)
 	first.Stop()
+	// Stop returns after the shutdown. Show that the first instance does not
+	// serve any more, so that it cannot run the retention job in the second
+	// part of the test.
+	for i := 0; first.Ready() != 0; i++ {
+		if i == 100 {
+			t.Fatal("the first instance still serves after Stop")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 
-	// The second instance has a period of 1 second for the audit outbox job. The
-	// first tick runs a few seconds after the start.
+	// The second instance has a period of 1 second for the audit outbox job and
+	// an interval of 1 minute. The job can skip the first tick, so the next
+	// tick runs after one more interval. The wait below is longer than 2
+	// intervals.
 	second := env.Start(t, testserver.WithDB(first.DB), testserver.WithConfigure(func(c *config.Config) {
 		// The interval has the smallest value of 1 minute. The first tick runs
 		// after a random wait of 1/10 of the interval.
 		c.Retention.AuditOutbox.Period, c.Retention.AuditOutbox.Interval = time.Second, time.Minute
 	}))
 	second.WaitReady(t)
-	waitCount(t, second, 0, `SELECT count(*) FROM platform_audit_outbox`)
+	waitCountWithin(t, 150*time.Second, second, 0, `SELECT count(*) FROM platform_audit_outbox`)
 	for table, want := range map[string]int{"templates": 1, "sender_rules": 1, "suppressions": 1} {
 		if n := count(t, second, `SELECT count(*) FROM `+table); n != want {
 			t.Fatalf("%s rows = %d, want %d", table, n, want)

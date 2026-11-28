@@ -205,14 +205,20 @@ func count(t *testing.T, srv *testserver.Server, query string, args ...any) int 
 // waitCount waits until a query gives the number want.
 func waitCount(t *testing.T, srv *testserver.Server, want int, query string, args ...any) {
 	t.Helper()
-	deadline := time.Now().Add(60 * time.Second)
+	waitCountWithin(t, 60*time.Second, srv, want, query, args...)
+}
+
+// waitCountWithin is waitCount with a timeout that the caller gives.
+func waitCountWithin(t *testing.T, within time.Duration, srv *testserver.Server, want int, query string, args ...any) {
+	t.Helper()
+	deadline := time.Now().Add(within)
 	for {
 		got := count(t, srv, query, args...)
 		if got == want {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%s gives %d after 60 seconds, want %d", query, got, want)
+			t.Fatalf("%s gives %d after %s, want %d", query, got, within, want)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}

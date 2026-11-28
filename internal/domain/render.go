@@ -5,6 +5,7 @@ import (
 	"errors"
 	htmltemplate "html/template"
 	"sort"
+	"strings"
 	"text/template"
 	"unicode/utf8"
 )
@@ -72,7 +73,7 @@ func RenderTemplate(t Template, vars map[string]string) (Rendered, *Violation) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		errs = append(errs, FieldError{Field: "/variables/" + name, Code: CodeUnknown, Message: "The template has no variable with this name."})
+		errs = append(errs, FieldError{Field: "/variables/" + pointerSegment(name), Code: CodeUnknown, Message: "The template has no variable with this name."})
 	}
 	if v := newViolation(CodeTemplateVariablesInvalid, errs); v != nil {
 		return Rendered{}, v
@@ -99,6 +100,26 @@ func RenderTemplate(t Template, vars map[string]string) (Rendered, *Violation) {
 		}}}
 	}
 	return out, nil
+}
+
+// maxPointerName is the largest number of bytes of a caller variable name that
+// a field pointer shows.
+const maxPointerName = 64
+
+// pointerSegment makes one segment of a JSON Pointer (RFC 6901) from a name
+// that the caller sends. It cuts the name to maxPointerName bytes at a rune
+// boundary, then escapes "~" as "~0" and "/" as "~1". The cut goes first, so
+// the escapes stay whole. The error text does not repeat the name.
+func pointerSegment(name string) string {
+	if len(name) > maxPointerName {
+		cut := maxPointerName
+		for cut > 0 && !utf8.RuneStart(name[cut]) {
+			cut--
+		}
+		name = name[:cut]
+	}
+	name = strings.ReplaceAll(name, "~", "~0")
+	return strings.ReplaceAll(name, "/", "~1")
 }
 
 func renderViolation(ptr, name string, err error) *Violation {

@@ -28,11 +28,12 @@ import (
 
 // Body limits. The send operation has a body of a maximum of 2 MiB (contract).
 // A template has a text part and an HTML part of 1 MiB each, and the JSON text
-// escapes can double the size of a part, so the template operations have a
-// larger limit.
+// escapes can make a part 6 times larger (a control character becomes the
+// 6 bytes \u0001 in JSON). The 2 parts need 12 MiB of JSON at most, and the
+// other fields are small. Thus the template operations have a limit of 16 MiB.
 const (
 	MaxBodyBytes         = 2 << 20
-	MaxTemplateBodyBytes = 8 << 20
+	MaxTemplateBodyBytes = 16 << 20
 )
 
 // Codes of the Problem of a request that the server cannot serve.
