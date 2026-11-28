@@ -139,15 +139,15 @@ func TestU2_DepguardRules(t *testing.T) {
 		},
 		{
 			"a domain file that imports the Postmark SDK", "internal/domain/d.go",
-			"package domain\n\nimport _ \"github.com/keighl/postmark\"\n\n// X is a constant.\nconst X = 1\n",
+			"package domain\n\nimport _ \"github.com/keighl/postmark\"\n\n// D is a constant.\nconst D = 1\n",
 		},
 		{
 			"an app file that imports the Resend SDK", "internal/app/a/a.go",
-			"package a\n\nimport _ \"github.com/resend/resend-go/v2\"\n\n// X is a constant.\nconst X = 1\n",
+			"package a\n\nimport _ \"github.com/resend/resend-go/v2\"\n\n// A is a constant.\nconst A = 1\n",
 		},
 		{
 			"a port that imports gomail", "internal/ports/p/p.go",
-			"package p\n\nimport _ \"gopkg.in/gomail.v2\"\n\n// X is a constant.\nconst X = 1\n",
+			"package p\n\nimport _ \"gopkg.in/gomail.v2\"\n\n// P is a constant.\nconst P = 1\n",
 		},
 		{
 			"a port that imports a module that is not on the allow list", "internal/ports/p/p.go",
