@@ -40,6 +40,7 @@ var appTransitive = []string{
 	"github.com/prometheus/client_model",
 	"github.com/prometheus/common",
 	"github.com/prometheus/otlptranslator",
+	"github.com/prometheus/procfs",
 	// Helpers of the OTLP exporters.
 	"github.com/cenkalti/backoff/v5",
 	"github.com/go-logr/logr",
