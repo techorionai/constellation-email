@@ -115,7 +115,7 @@ func TestU2_DepguardRules(t *testing.T) {
 		},
 		{
 			"a domain file that imports a golang.org/x module", "internal/domain/d.go",
-			"package domain\n\nimport \"golang.org/x/text/unicode/norm\"\n\n// D is a value.\nvar D = norm.A\n",
+			"package domain\n\nimport \"golang.org/x/text/unicode/norm\"\n\n// D is a constant.\nconst D = norm.A\n",
 		},
 		{
 			"a port that imports the AWS SES SDK", "internal/ports/p/p.go",

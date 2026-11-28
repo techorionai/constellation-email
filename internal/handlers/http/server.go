@@ -225,7 +225,7 @@ type protectedMux struct {
 
 // HandleFunc registers the handler behind the token check.
 func (m *protectedMux) HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request)) {
-	m.ServeMux.Handle(pattern, m.protect(http.HandlerFunc(handler)))
+	m.Handle(pattern, m.protect(http.HandlerFunc(handler)))
 }
 
 // noStore sets the cache headers of the contract on each response.
