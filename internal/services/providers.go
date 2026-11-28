@@ -10,10 +10,14 @@ import (
 
 	"github.com/techorionai/constellation-platform-go/secrets"
 
+	sesadapter "github.com/techorionai/constellation-email/internal/adapters/ses"
+	"github.com/techorionai/constellation-email/internal/adapters/sesnotify"
 	smtpadapter "github.com/techorionai/constellation-email/internal/adapters/smtp"
+	snsadapter "github.com/techorionai/constellation-email/internal/adapters/sns"
 	"github.com/techorionai/constellation-email/internal/config"
 	"github.com/techorionai/constellation-email/internal/domain"
 	"github.com/techorionai/constellation-email/internal/ports/mailsender"
+	"github.com/techorionai/constellation-email/internal/ports/providernotices"
 )
 
 // Minimum limits of a provider (decision D27). The contract permits 50
@@ -33,14 +37,22 @@ type provider struct {
 	// timeout is the time limit of one call of the provider. The lease of the
 	// queue must be longer.
 	timeout func(cfg config.Config) time.Duration
-	// build makes the sender. It can read secrets.
-	build func(ctx context.Context, cfg config.Config, sec *secrets.Service) (mailsender.Sender, error)
+	// build makes the sender and the decoder of the delivery notifications. It can
+	// read secrets. The decoder is nil for a provider with no notifications.
+	build func(ctx context.Context, cfg config.Config, sec *secrets.Service, o options) (built, error)
 }
 
-// providers maps the value of EMAIL_PROVIDER to the provider. The adapter of the
-// SES provider comes in a later issue.
+// built is the result of the build of a provider.
+type built struct {
+	sender  mailsender.Sender
+	decoder providernotices.Decoder
+}
+
+// providers maps the value of EMAIL_PROVIDER to the provider. This map is the
+// only place that selects a provider.
 var providers = map[string]provider{
 	"smtp": {problems: smtpProblems, timeout: smtpTimeout, build: buildSMTP},
+	"ses":  {problems: sesProblems, timeout: sesTimeout, build: buildSES},
 }
 
 // providerNames returns the permitted values of EMAIL_PROVIDER, sorted.
@@ -81,7 +93,12 @@ func smtpTimeout(cfg config.Config) time.Duration {
 	return cfg.SMTP.Timeout
 }
 
-func buildSMTP(ctx context.Context, cfg config.Config, sec *secrets.Service) (mailsender.Sender, error) {
+func buildSMTP(ctx context.Context, cfg config.Config, sec *secrets.Service, _ options) (built, error) {
+	s, err := newSMTP(ctx, cfg, sec)
+	return built{sender: s}, err
+}
+
+func newSMTP(ctx context.Context, cfg config.Config, sec *secrets.Service) (mailsender.Sender, error) {
 	c := smtpConfig(cfg)
 	if c.Username != "" {
 		pw, err := sec.Get(ctx, cfg.SMTP.PasswordSecret)
@@ -95,6 +112,72 @@ func buildSMTP(ctx context.Context, cfg config.Config, sec *secrets.Service) (ma
 		c.Password = string(pw)
 	}
 	return smtpadapter.New(c)
+}
+
+func sesConfig(cfg config.Config) sesadapter.Config {
+	s := cfg.SES
+	return sesadapter.Config{
+		Region: s.Region, ConfigurationSet: s.ConfigurationSet, AccessKeyID: s.AccessKeyID, Endpoint: s.Endpoint,
+		AllowInsecure: s.AllowInsecure, Timeout: s.Timeout, MaxMessageBytes: s.MaxMessageBytes,
+	}
+}
+
+func snsConfig(cfg config.Config) snsadapter.Config {
+	return snsadapter.Config{TopicARNs: cfg.SES.SNS.TopicARNs, MaxAge: cfg.SES.SNS.MaxAge}
+}
+
+func sesProblems(cfg config.Config) []error {
+	var errs []error
+	for _, p := range sesConfig(cfg).Problems() {
+		errs = append(errs, fmt.Errorf("%sSES__%s: %s", config.Prefix, p.Field, p.Rule))
+	}
+	if cfg.SES.AccessKeyID != "" && cfg.SES.SecretAccessKeySecret == "" {
+		errs = append(errs, fmt.Errorf("%sSES__SECRET_ACCESS_KEY_SECRET: is required when an access key ID is set", config.Prefix))
+	}
+	for _, p := range snsConfig(cfg).Problems() {
+		field, rule, _ := strings.Cut(p, ": ")
+		errs = append(errs, fmt.Errorf("%sSES__SNS__%s: %s", config.Prefix, field, rule))
+	}
+	// A notification that is older than MaxAge fails the age check, so the table
+	// of the IDs must keep each ID for longer than that (decision D10).
+	if cfg.SES.SNS.MaxAge > 0 && cfg.ProviderNotificationRetentionPeriod() <= cfg.SES.SNS.MaxAge {
+		errs = append(errs, fmt.Errorf("%sRETENTION__PROVIDER_NOTIFICATIONS__PERIOD: must be more than %sSES__SNS__MAX_AGE (%s)",
+			config.Prefix, config.Prefix, cfg.SES.SNS.MaxAge))
+	}
+	return errs
+}
+
+func sesTimeout(cfg config.Config) time.Duration {
+	if cfg.SES.Timeout == 0 {
+		return sesadapter.DefaultTimeout
+	}
+	return cfg.SES.Timeout
+}
+
+func buildSES(ctx context.Context, cfg config.Config, sec *secrets.Service, o options) (built, error) {
+	c := sesConfig(cfg)
+	if c.AccessKeyID != "" {
+		key, err := sec.Get(ctx, cfg.SES.SecretAccessKeySecret)
+		switch {
+		case errors.Is(err, secrets.ErrNotFound):
+			return built{}, fmt.Errorf("the secret %q does not exist: run the command \"email secrets put %s\" with the secret access key on the standard input",
+				cfg.SES.SecretAccessKeySecret, cfg.SES.SecretAccessKeySecret)
+		case err != nil:
+			return built{}, fmt.Errorf("read the secret %q: %w", cfg.SES.SecretAccessKeySecret, err)
+		}
+		c.SecretAccessKey = string(key)
+	}
+	sender, err := sesadapter.New(ctx, c, o.sesOpts...)
+	if err != nil {
+		return built{}, err
+	}
+	// The SNS adapter checks the envelope. The SES notification adapter decodes
+	// the payload. The composition root joins them.
+	decoder, err := snsadapter.New(snsConfig(cfg), sesnotify.New(), append([]snsadapter.Option{snsadapter.WithLogger(o.log)}, o.snsOpts...)...)
+	if err != nil {
+		return built{}, err
+	}
+	return built{sender: sender, decoder: decoder}, nil
 }
 
 // ValidateConfig checks the config before any connection: the generic rules of

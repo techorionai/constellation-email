@@ -284,6 +284,10 @@ linters:
               desc: An adapter must not import another adapter.
             - pkg: github.com/techorionai/constellation-email/internal/adapters/ses
               desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sns
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sesnotify
+              desc: An adapter must not import another adapter.
         adapter-smtp:
           files:
             - "**/internal/adapters/smtp/**"
@@ -304,6 +308,10 @@ linters:
             - pkg: github.com/techorionai/constellation-email/internal/adapters/valkeyqueue
               desc: An adapter must not import another adapter.
             - pkg: github.com/techorionai/constellation-email/internal/adapters/ses
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sns
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sesnotify
               desc: An adapter must not import another adapter.
         adapter-memorysender:
           files:
@@ -326,6 +334,10 @@ linters:
               desc: An adapter must not import another adapter.
             - pkg: github.com/techorionai/constellation-email/internal/adapters/ses
               desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sns
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sesnotify
+              desc: An adapter must not import another adapter.
         adapter-memory:
           files:
             - "**/internal/adapters/memory/**"
@@ -346,6 +358,10 @@ linters:
             - pkg: github.com/techorionai/constellation-email/internal/adapters/valkeyqueue
               desc: An adapter must not import another adapter.
             - pkg: github.com/techorionai/constellation-email/internal/adapters/ses
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sns
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sesnotify
               desc: An adapter must not import another adapter.
         adapter-valkeyqueue:
           files:
@@ -368,6 +384,10 @@ linters:
               desc: An adapter must not import another adapter.
             - pkg: github.com/techorionai/constellation-email/internal/adapters/ses
               desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sns
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sesnotify
+              desc: An adapter must not import another adapter.
         adapter-ses:
           files:
             - "**/internal/adapters/ses/**"
@@ -388,6 +408,74 @@ linters:
             - pkg: github.com/techorionai/constellation-email/internal/adapters/memory
               desc: An adapter must not import another adapter.
             - pkg: github.com/techorionai/constellation-email/internal/adapters/valkeyqueue
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sns
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sesnotify
+              desc: An adapter must not import another adapter.
+        # The SNS adapter checks the envelope of an SNS message. It imports the
+        # standard library and the port providernotices only. It makes its own
+        # requests with net/http, so it needs no SDK.
+        adapter-sns:
+          list-mode: strict
+          files:
+            - "**/internal/adapters/sns/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/techorionai/constellation-email/internal/ports/providernotices
+          deny:
+            - pkg: github.com/techorionai/constellation-email/internal/app
+              desc: An adapter must not import the application layer.
+            - pkg: github.com/techorionai/constellation-email/internal/handlers
+              desc: An adapter must not import a handler.
+            - pkg: github.com/techorionai/constellation-email/internal/services
+              desc: An adapter must not import the composition root.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/postgres
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/smtp
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/memorysender
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/memory
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/valkeyqueue
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/ses
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sesnotify
+              desc: An adapter must not import another adapter.
+        # The SES notification adapter imports the standard library, the domain, and
+        # the port providernotices only (decision D5).
+        adapter-sesnotify:
+          list-mode: strict
+          files:
+            - "**/internal/adapters/sesnotify/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/techorionai/constellation-email/internal/domain
+            - github.com/techorionai/constellation-email/internal/ports/providernotices
+          deny:
+            - pkg: github.com/techorionai/constellation-email/internal/app
+              desc: An adapter must not import the application layer.
+            - pkg: github.com/techorionai/constellation-email/internal/handlers
+              desc: An adapter must not import a handler.
+            - pkg: github.com/techorionai/constellation-email/internal/services
+              desc: An adapter must not import the composition root.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/postgres
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/smtp
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/memorysender
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/memory
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/valkeyqueue
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/ses
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/sns
               desc: An adapter must not import another adapter.
         # Production code does not import the test helpers.
         no-test-helpers-in-production:

@@ -36,6 +36,9 @@ type Base struct {
 	Now func() time.Time
 	// NewID makes the ID of a resource. A nil value makes a UUIDv7.
 	NewID func() (string, error)
+	// ClientID is the client ID of the service. It is the actor of a change that
+	// has no principal, for example a provider notification.
+	ClientID string
 }
 
 func (b *Base) check() error {

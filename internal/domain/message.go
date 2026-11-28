@@ -18,9 +18,8 @@ const (
 	StateSuppressed    MessageState = "suppressed"
 )
 
-// RecipientState is the state of one recipient of a message. This version has
-// the 4 states of the send path. The delivery notifications of a provider add
-// more states.
+// RecipientState is the state of one recipient of a message. The send path sets
+// the first 4 states. The delivery notifications of a provider set the last 3.
 type RecipientState string
 
 // The states of a recipient.
@@ -29,6 +28,9 @@ const (
 	RecipientSent       RecipientState = "sent"
 	RecipientFailed     RecipientState = "failed"
 	RecipientSuppressed RecipientState = "suppressed"
+	RecipientDelivered  RecipientState = "delivered"
+	RecipientBounced    RecipientState = "bounced"
+	RecipientComplained RecipientState = "complained"
 )
 
 // RecipientKind is the kind of a recipient.
@@ -157,6 +159,8 @@ type MessageEvent struct {
 	Attempt int
 	// FailureCode is set for the type failed.
 	FailureCode string
+	// BounceType is set for the type bounced.
+	BounceType string
 }
 
 // Subject returns the subject of the event.
@@ -174,6 +178,8 @@ func (e MessageEvent) Data() map[string]any {
 	case EventMessageFailed:
 		d["attempt"] = e.Attempt
 		d["failureCode"] = e.FailureCode
+	case EventMessageBounced:
+		d["bounceType"] = e.BounceType
 	}
 	return d
 }

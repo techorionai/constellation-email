@@ -49,6 +49,12 @@ func NewScopeTable(spec []byte) (ScopeTable, error) {
 			}
 			list, present := op["x-required-scopes"]
 			items, isList := list.([]any)
+			if !present && noAuth(op) {
+				// A provider webhook has no bearer token. The entry has no
+				// scopes. The route has its own checks.
+				table[strings.ToUpper(method)+" "+path] = []string{}
+				continue
+			}
 			switch {
 			case !present || !isList:
 				errs = append(errs, fmt.Errorf("scope table: operation %s has no x-required-scopes", id))
@@ -73,4 +79,15 @@ func NewScopeTable(spec []byte) (ScopeTable, error) {
 		return nil, errors.Join(errs...)
 	}
 	return table, nil
+}
+
+// noAuth tells whether the operation declares no authentication with the empty
+// security requirement, security: [{}].
+func noAuth(op map[string]any) bool {
+	sec, ok := op["security"].([]any)
+	if !ok || len(sec) != 1 {
+		return false
+	}
+	req, ok := sec[0].(map[string]any)
+	return ok && len(req) == 0
 }

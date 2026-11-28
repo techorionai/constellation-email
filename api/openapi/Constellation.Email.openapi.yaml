@@ -599,6 +599,199 @@ paths:
                 $ref: '#/components/schemas/EmailServiceUnavailable'
       x-required-scopes:
         - email:message:read
+  /v1/provider-notifications/{provider}:
+    post:
+      operationId: ProviderNotifications_receive
+      description: |-
+        Receive one notification from an email provider. The path has the provider key of the service configuration.
+        The operation has no bearer token, because a provider does not send one.
+        The service does the checks in this order: the limit of the body size, the rate limit, the provider key, the authenticity, the decode. A step runs only if the earlier steps pass.
+        The service checks the authenticity of each request. The configured provider adapter selects the check method.
+        The service refuses a request that fails the check with 403 `notification_refused`. The problem does not say which check failed.
+        A provider key that the configuration does not have gives the same 403 `notification_refused` as a failed authenticity check. A caller cannot find the configured provider keys.
+        The service never decodes a body before the authenticity check passes.
+        The service limits the requests for each source IP address and for each provider key. The limit applies before the service reads the body and before the authenticity check. A limited request gives 429 with `Retry-After`.
+        The service refuses a notification that is older than a configured time window. The service keeps the IDs of the notifications that it received for at least that window. A repeated ID gives 204 and changes no state.
+        The operation writes an audit entry with the action `email:provider-notification:receive`, the provider key, the kind of change, the ID of the changed suppression or message, and the result. The actor is `system`. The entry does not have the address in clear text.
+        The service writes a security log entry and a metric for each 403 refusal. They have the provider key and the source IP address.
+        The body is the raw text of the notification. The service reads the request headers from the HTTP request and gives them with the body to the provider adapter.
+        The body has a maximum of 512 KiB, counted in bytes. A larger body gives 413 `content_too_large`.
+        A notification that the service cannot decode gives 400 `invalid_notification`.
+        The response is 204 also for a duplicate notification and for a notification that the service ignores.
+        Each response, also an error response, has `Cache-Control: no-store` and `Pragma: no-cache`.
+        Error code of `ServiceUnavailable`: `unavailable`. It has `Retry-After` when the database is not available.
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ProviderKey'
+      responses:
+        '204':
+          description: A 204 response with the no-store headers.
+          headers:
+            Cache-Control:
+              required: true
+              description: Cache rule.
+              schema:
+                type: string
+                enum:
+                  - no-store
+            Pragma:
+              required: true
+              description: Cache rule for old HTTP/1.0 caches.
+              schema:
+                type: string
+                enum:
+                  - no-cache
+        '400':
+          description: The request is not valid. The response has the no-store headers.
+          headers:
+            Cache-Control:
+              required: true
+              description: Cache rule.
+              schema:
+                type: string
+                enum:
+                  - no-store
+            Pragma:
+              required: true
+              description: Cache rule for old HTTP/1.0 caches.
+              schema:
+                type: string
+                enum:
+                  - no-cache
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/EmailBadRequest'
+        '403':
+          description: The service refused the notification. The request has no principal. The problem does not say which check failed. The response has the no-store headers.
+          headers:
+            Cache-Control:
+              required: true
+              description: Cache rule.
+              schema:
+                type: string
+                enum:
+                  - no-store
+            Pragma:
+              required: true
+              description: Cache rule for old HTTP/1.0 caches.
+              schema:
+                type: string
+                enum:
+                  - no-cache
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/EmailNotificationRefused'
+        '413':
+          description: The request body is too large. The response has the no-store headers.
+          headers:
+            Cache-Control:
+              required: true
+              description: Cache rule.
+              schema:
+                type: string
+                enum:
+                  - no-store
+            Pragma:
+              required: true
+              description: Cache rule for old HTTP/1.0 caches.
+              schema:
+                type: string
+                enum:
+                  - no-cache
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/EmailContentTooLarge'
+        '429':
+          description: The client sent too many requests. The response has the no-store headers.
+          headers:
+            Retry-After:
+              required: true
+              description: Seconds to wait before the next request.
+              schema:
+                type: integer
+                format: int32
+                minimum: 0
+            Cache-Control:
+              required: true
+              description: Cache rule.
+              schema:
+                type: string
+                enum:
+                  - no-store
+            Pragma:
+              required: true
+              description: Cache rule for old HTTP/1.0 caches.
+              schema:
+                type: string
+                enum:
+                  - no-cache
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/EmailTooManyRequests'
+        '500':
+          description: The service has an internal error. The response has the no-store headers.
+          headers:
+            Cache-Control:
+              required: true
+              description: Cache rule.
+              schema:
+                type: string
+                enum:
+                  - no-store
+            Pragma:
+              required: true
+              description: Cache rule for old HTTP/1.0 caches.
+              schema:
+                type: string
+                enum:
+                  - no-cache
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/EmailInternalServerError'
+        '503':
+          description: The service is not available. The response has the no-store headers.
+          headers:
+            Retry-After:
+              required: false
+              description: Seconds to wait before the next request. Optional.
+              schema:
+                type: integer
+                format: int32
+                minimum: 0
+            Cache-Control:
+              required: true
+              description: Cache rule.
+              schema:
+                type: string
+                enum:
+                  - no-store
+            Pragma:
+              required: true
+              description: Cache rule for old HTTP/1.0 caches.
+              schema:
+                type: string
+                enum:
+                  - no-cache
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/EmailServiceUnavailable'
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+      security:
+        - {}
   /v1/sender-rules:
     get:
       operationId: SenderRules_list
@@ -3943,6 +4136,53 @@ components:
             $ref: '#/components/schemas/FieldError'
           description: Field errors. Only for validation errors.
       description: The resource does not exist. The response has the no-store headers.
+    EmailNotificationRefused:
+      type: object
+      required:
+        - type
+        - title
+        - status
+        - code
+      properties:
+        missingScopes:
+          type: array
+          items:
+            $ref: '#/components/schemas/PermissionKey'
+          description: Permissions that the principal lacks. An agent uses them to ask the user for approval.
+        type:
+          type: string
+          format: uri
+          description: URI reference that identifies the problem type.
+          default: about:blank
+        title:
+          type: string
+          description: Short summary of the problem. It contains no internal data.
+        status:
+          type: integer
+          format: int32
+          description: HTTP status code.
+        detail:
+          type: string
+          description: Explanation of this occurrence of the problem. It contains no internal data.
+        instance:
+          type: string
+          description: URI reference of this occurrence. It contains no personal data and no secret.
+        code:
+          type: string
+          maxLength: 64
+          description: Stable code that a machine can read, for example `ticket_not_found`.
+        requestId:
+          type: string
+          description: ID of the request. An operator uses it to find the error in the logs.
+        traceId:
+          type: string
+          description: ID of the trace. An operator uses it to find the error in the traces.
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'
+          description: Field errors. Only for validation errors.
+      description: The service refused the notification. The request has no principal. The problem does not say which check failed. The response has the no-store headers.
     EmailRequestInProgress:
       type: object
       required:
@@ -4366,6 +4606,13 @@ components:
         - service
         - workflow
       description: Type of a principal.
+    ProviderKey:
+      type: string
+      pattern: ^[a-z][a-z0-9_]{0,31}$
+      description: |-
+        The key of an email provider in the service configuration. The path of a provider notification has it.
+        The contract does not list the keys. The operator of the service selects the providers with the configuration.
+        A key that the configuration does not have gives 403 `notification_refused`, the same as a failed authenticity check.
     RecipientKind:
       type: string
       enum:
