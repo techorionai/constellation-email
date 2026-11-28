@@ -1,0 +1,161 @@
+version: "2"
+
+run:
+  # Lint the integration test files too.
+  build-tags:
+    - integration
+
+linters:
+  default: standard
+  enable:
+    - misspell
+    - depguard
+    - gosec
+    - errorlint
+    - bodyclose
+    - noctx
+  exclusions:
+    generated: lax
+  settings:
+    depguard:
+      rules:
+        # Provider independence (decisions D1 and D2 of plan 001). The domain,
+        # the ports, and the application layer have an allow list. The handlers
+        # have a deny list. All 4 layers deny the provider SDKs and the mail
+        # protocol libraries of internal/archtest/forbidden.go. The allow lists
+        # of the 3 layers are the lists of internal/archtest/allowed.go. The
+        # test in internal/archtest/lists_test.go makes sure that the lists are
+        # equal. The test in internal/archtest/imports_test.go also finds an
+        # indirect import, which depguard does not see.
+        #
+        # A new provider needs an adapter, a config value, and a new prefix in
+        # the deny list of each of the 4 rules and in forbidden.go.
+        #
+        # The domain imports the standard library only. The deny entry
+        # net/smtp is part of the standard library, so the allow entry $gostd
+        # also matches it. Test U2 of resources/test/lint shows which rule wins.
+        domain:
+          list-mode: strict
+          files:
+            - "**/internal/domain/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/techorionai/constellation-email/internal/domain
+          deny:
+            - pkg: github.com/aws/
+              desc: The domain must not import a provider SDK.
+            - pkg: net/smtp
+              desc: The domain must not import a mail protocol library.
+            - pkg: github.com/wneessen/go-mail
+              desc: The domain must not import a mail protocol library.
+            - pkg: github.com/emersion/
+              desc: The domain must not import a mail protocol library.
+            - pkg: github.com/jordan-wright/email
+              desc: The domain must not import a mail protocol library.
+        # A port imports the standard library, the domain, and the common
+        # packages.
+        ports:
+          list-mode: strict
+          files:
+            - "**/internal/ports/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/techorionai/constellation-email/internal/domain
+            - github.com/techorionai/constellation-email/internal/common
+            - github.com/techorionai/constellation-email/internal/ports
+          deny:
+            - pkg: github.com/aws/
+              desc: A port must not import a provider SDK.
+            - pkg: net/smtp
+              desc: A port must not import a mail protocol library.
+            - pkg: github.com/wneessen/go-mail
+              desc: A port must not import a mail protocol library.
+            - pkg: github.com/emersion/
+              desc: A port must not import a mail protocol library.
+            - pkg: github.com/jordan-wright/email
+              desc: A port must not import a mail protocol library.
+        # The application layer imports the ports, the domain, platform-go,
+        # OpenTelemetry, and the UUID library. It uses no driver and no provider
+        # SDK.
+        app:
+          list-mode: strict
+          files:
+            - "**/internal/app/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/techorionai/constellation-email/internal/domain
+            - github.com/techorionai/constellation-email/internal/common
+            - github.com/techorionai/constellation-email/internal/ports
+            - github.com/techorionai/constellation-email/internal/app
+            - github.com/techorionai/constellation-platform-go
+            - go.opentelemetry.io/otel
+            - github.com/google/uuid
+          deny:
+            - pkg: github.com/aws/
+              desc: The application layer must not import a provider SDK.
+            - pkg: net/smtp
+              desc: The application layer must not import a mail protocol library.
+            - pkg: github.com/wneessen/go-mail
+              desc: The application layer must not import a mail protocol library.
+            - pkg: github.com/emersion/
+              desc: The application layer must not import a mail protocol library.
+            - pkg: github.com/jordan-wright/email
+              desc: The application layer must not import a mail protocol library.
+        # A handler is a primary adapter. It calls the application layer only.
+        handlers:
+          files:
+            - "**/internal/handlers/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/techorionai/constellation-email/internal/adapters
+              desc: A handler must not import an adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/services
+              desc: A handler must not import the composition root.
+            - pkg: github.com/jackc/pgx
+              desc: A handler must not import a PostgreSQL driver.
+            - pkg: github.com/aws/
+              desc: A handler must not import a provider SDK.
+            - pkg: net/smtp
+              desc: A handler must not import a mail protocol library.
+            - pkg: github.com/wneessen/go-mail
+              desc: A handler must not import a mail protocol library.
+            - pkg: github.com/emersion/
+              desc: A handler must not import a mail protocol library.
+            - pkg: github.com/jordan-wright/email
+              desc: A handler must not import a mail protocol library.
+        # An adapter does not import the application layer, a handler, the
+        # composition root, or another adapter.
+        adapter-postgres:
+          files:
+            - "**/internal/adapters/postgres/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/techorionai/constellation-email/internal/app
+              desc: An adapter must not import the application layer.
+            - pkg: github.com/techorionai/constellation-email/internal/handlers
+              desc: An adapter must not import a handler.
+            - pkg: github.com/techorionai/constellation-email/internal/services
+              desc: An adapter must not import the composition root.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/smtp
+              desc: An adapter must not import another adapter.
+            - pkg: github.com/techorionai/constellation-email/internal/adapters/ses
+              desc: An adapter must not import another adapter.
+        # Production code does not import the test helpers.
+        no-test-helpers-in-production:
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/resources/test/**"
+          deny:
+            - pkg: github.com/techorionai/constellation-email/resources/test
+              desc: Only test code can import the test helpers.
+            - pkg: github.com/techorionai/constellation-platform-go/resources/test
+              desc: Only test code can import the test helpers.
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
