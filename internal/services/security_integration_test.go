@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/techorionai/constellation-email/resources/test/testserver"
 )
 
@@ -27,7 +28,7 @@ func TestI6_DatabaseUnavailable(t *testing.T) {
 	// published. A stop of the database in this gap makes the relay send the
 	// entry again after the restart. Wait for the mark, so that the outage
 	// starts with no entry in flight.
-	waitCount(t, srv, 1, `SELECT count(*) FROM platform_audit_outbox WHERE published_at IS NOT NULL`)
+	waitPublished(t, db, 1)
 
 	proxy.Stop()
 	resp := createTemplate(t, srv, admin, templateBody("during-outage"))
@@ -290,5 +291,32 @@ func TestI19_NoTooManyRequests(t *testing.T) {
 		if resp.Status != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") != "5" {
 			t.Errorf("call %d with no database: status = %d, Retry-After = %q", i, resp.Status, resp.Header.Get("Retry-After"))
 		}
+	}
+}
+
+// waitPublished waits until the relay marks n rows of the audit outbox as
+// published. It uses a direct connection to the database, not the proxy, so
+// that no stale connection stays in a pool when the proxy stops.
+func waitPublished(t *testing.T, db testserver.DB, n int) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, string(db.URL))
+	if err != nil {
+		t.Fatalf("connect to the database: %v", err)
+	}
+	defer conn.Close(ctx)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var got int
+		if err := conn.QueryRow(ctx, `SELECT count(*) FROM platform_audit_outbox WHERE published_at IS NOT NULL`).Scan(&got); err != nil {
+			t.Fatalf("count the published audit rows: %v", err)
+		}
+		if got >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("published audit rows = %d after 30 seconds, want %d", got, n)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }
