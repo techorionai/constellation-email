@@ -360,7 +360,7 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	if err != nil {
 		return nil, err
 	}
-	if err := a.startBackground(ctx, eventsRelay, auditRelay, extraJobs); err != nil {
+	if err := a.startBackground(ctx, eventsRelay, auditRelay, extraJobs, apiVerifier); err != nil {
 		return nil, err
 	}
 	a.backgroundWG.Add(1)
@@ -720,8 +720,9 @@ func retryPolicy(w config.Worker) domain.RetryPolicy {
 }
 
 // startBackground starts the event relay, the audit relay, and the retention
-// runner in goroutines. The runner also has the extra jobs.
-func (a *App) startBackground(ctx context.Context, eventsRelay, auditRelay *outbox.Relay, extra []retention.Job) error {
+// runner in goroutines, and the revocation listener of API tokens. The runner
+// also has the extra jobs.
+func (a *App) startBackground(ctx context.Context, eventsRelay, auditRelay *outbox.Relay, extra []retention.Job, apiVerifier *introspect.Verifier) error {
 	outboxPurger, err := retentionpg.NewTablePurger(a.db.Pool, retentionpg.TableSpec{Table: outboxpg.Table, TimeColumn: "published_at"})
 	if err != nil {
 		return fmt.Errorf("make the outbox purger: %w", err)
@@ -751,9 +752,20 @@ func (a *App) startBackground(ctx context.Context, eventsRelay, auditRelay *outb
 	if err != nil {
 		return fmt.Errorf("make the retention runner: %w", err)
 	}
+	// The listener has its own logger options. It logs a warning and tries again
+	// when it cannot read the stream. It never logs a token value or a token ID.
+	listener, err := introspect.NewRevocationListener(apiVerifier, a.kv.Raw, a.cfg.Auth.Introspect.Revocation,
+		introspect.WithRevocationLogger(a.log))
+	if err != nil {
+		return fmt.Errorf("make the revocation listener: %w", err)
+	}
 	bgCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	a.stopBackground, a.backgroundCtx = stop, bgCtx
-	a.backgroundWG.Add(3)
+	a.backgroundWG.Add(4)
+	go func() {
+		defer a.backgroundWG.Done()
+		_ = listener.Run(bgCtx)
+	}()
 	go func() {
 		defer a.backgroundWG.Done()
 		_ = eventsRelay.Run(bgCtx)

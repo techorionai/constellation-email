@@ -42,6 +42,8 @@ func TestU7_Config(t *testing.T) {
 		{"EMAIL_DATABASE__MAX_CONNS", "9"},
 		{"EMAIL_AUTH__INTROSPECT__CACHE_TTL", "120s"},
 		{"EMAIL_AUTH__INTROSPECT__CACHE_TTL", "500ms"},
+		{"EMAIL_AUTH__INTROSPECT__REVOCATION__POLL_INTERVAL", "100ms"},
+		{"EMAIL_AUTH__INTROSPECT__REVOCATION__POLL_INTERVAL", "11s"},
 		{"EMAIL_RETENTION__OUTBOX__INTERVAL", "10s"},
 		{"EMAIL_RETENTION__AUDIT_STREAM__BATCH_SIZE", "0"},
 		{"EMAIL_HTTP__TRUSTED_PROXIES", "not-a-prefix"},
@@ -75,6 +77,16 @@ func TestU7_Config(t *testing.T) {
 	if cfg.Audit.RefusedLimitPerMinute != 60 || cfg.Auth.Introspect.CacheTTL != 30*time.Second {
 		t.Fatalf("defaults: refused limit = %d, cache = %s", cfg.Audit.RefusedLimitPerMinute, cfg.Auth.Introspect.CacheTTL)
 	}
+	if got := cfg.Auth.Introspect.Revocation.PollInterval; got != time.Second {
+		t.Fatalf("the default poll interval = %s, want 1s", got)
+	}
+	for _, v := range []string{"200ms", "10s"} {
+		t.Setenv("EMAIL_AUTH__INTROSPECT__REVOCATION__POLL_INTERVAL", v)
+		if _, err := config.Load(); err != nil {
+			t.Fatalf("the poll interval %s: %v", v, err)
+		}
+	}
+	t.Setenv("EMAIL_AUTH__INTROSPECT__REVOCATION__POLL_INTERVAL", "")
 	if cfg.Auth.IntrospectConfig().Issuer != "https://id.example.com" {
 		t.Fatalf("the introspection issuer defaults to the JWT issuer, got %q", cfg.Auth.IntrospectConfig().Issuer)
 	}

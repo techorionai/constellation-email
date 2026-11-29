@@ -6,12 +6,16 @@
 | ---- | ------- |
 | Lint | `test -z "$(gofmt -l .)" && go vet ./... && golangci-lint run` |
 | Unit tests | `go test -race ./...` |
-| Integration tests | `go test -race -tags=integration -timeout 40m ./...` |
+| Integration tests | `TESTCONTAINERS_RYUK_CONNECTION_TIMEOUT=5m TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT=5m go test -race -tags=integration -timeout 40m ./...` |
 | Generate the server code | `go generate ./...` |
 
 The option `-race` needs a C compiler. A machine with no compiler runs the tests without it. The CI runs them with `-race`.
 
 The integration tests need Docker. They start PostgreSQL, Valkey, the identity image, the events image, and Mailpit. The first run pulls the images. Each integration test file has the build tag `integration`.
+
+The two `TESTCONTAINERS_RYUK_*` variables keep the reaper container of testcontainers alive while the packages run in parallel processes. Without them, a package that starts late can find the reaper in the state `removing`.
+
+To check a test that was unstable, run it many times, for example: `go test -race -tags=integration -count=20 -run 'TestSendI6_RetryUntilMailpitReturns' ./internal/services`. A single pass does not show a fix for a race.
 
 ## Code generation
 

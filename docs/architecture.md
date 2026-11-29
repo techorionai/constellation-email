@@ -128,8 +128,8 @@ A person adds a module to `internal/archtest/allowed.go` and to the rule `app` o
 1. Config and telemetry. The scope table from the embedded spec. The manifest file and the event type file.
 2. PostgreSQL and Valkey. The admin server. `/livez` is 200. `/readyz` is 503.
 3. The migrations with an advisory lock: the outbox set, the audit outbox set, the secrets set, then the own set.
-4. The provider (it reads its secret), the stores, and the queue. Then the event relay, the audit relay, the retention runner, and the send workers.
-5. The publishers of the manifest and of the event types. `/readyz` is 200 after both are done.
+4. The provider (it reads its secret), the stores, and the queue. Then the event relay, the audit relay, the retention runner, the revocation listener, and the send workers. The revocation listener reads the stream `events.stream:identity` and removes the cached result of a revoked API token. It stops with the other workers before the Valkey client closes. The readiness does not depend on it. If it cannot read the stream, it logs a warning and tries again.
+5. The publishers of the manifest and of the event types. `/readyz` is 200 after both are done. A response of the registry above the size limit stops the publisher with no retry. Then `/readyz` stays 503 until a restart.
 6. The public server.
 
 ## Transactions

@@ -11,7 +11,8 @@ The service reads environment variables with the prefix `EMAIL_`. A double under
 | `EMAIL_DATABASE__*` | | PostgreSQL (`clients/postgres.Config`). `MAX_CONNS` must be 10 plus the number of send workers or more (14 for the default 4 workers) |
 | `EMAIL_VALKEY__*` | | Valkey (`clients/valkey.Config`). Use the key prefix `email` |
 | `EMAIL_AUTH__*` | | The JWT verifier (`auth/jwt.Config`). `ISSUER` is required |
-| `EMAIL_AUTH__INTROSPECT__*` | cache `30s` | The verifier of personal API tokens. The cache time is 1 s to 60 s |
+| `EMAIL_AUTH__INTROSPECT__*` | cache `30s` | The verifier of personal API tokens. The cache time is 1 s to 60 s. A revoked token stops within seconds when the revocation listener reads the stream of the identity service. The cache time is the upper limit when the listener cannot read |
+| `EMAIL_AUTH__INTROSPECT__REVOCATION__POLL_INTERVAL` | `1s` | The time between two reads of the stream `events.stream:identity` by the revocation listener. The range is 200 ms to 10 s |
 | `EMAIL_CLIENT__*` | | The client credentials of the service (`auth/clientcred.Config`) |
 | `EMAIL_IDENTITY__*` | | The identity client (`clients/identity.Config`) |
 | `EMAIL_EVENTS__*` | | The events client (`clients/events.Config`) |
@@ -61,7 +62,15 @@ The code sets the audience `email` for the JWT verifier and for the introspectio
 
 ## Valkey
 
-The Valkey user of the service needs the key pattern `~email:*`, the command rule of platform-go, the commands `EVAL` and `EVALSHA` for the lease script of the send queue, the 2 stream selectors of the event producer, and the selector of the audit producer. The provisioner of `constellation-deploy` sets them. The app `email` must be in `audit.apps`.
+The Valkey user of the service needs the key pattern `~email:*`, the command rule of platform-go, the commands `EVAL` and `EVALSHA` for the lease script of the send queue, the 2 event stream selectors, and the selector of the audit producer. The provisioner of `constellation-deploy` sets them. The app `email` must be in `audit.apps`.
+
+The 2 event stream selectors are the text of `ACLSelectors("email", ReadStreams("identity"))` of platform-go v0.17.0:
+
+```txt
+(~events.stream:email +xadd +xtrim) (%R~events.stream:identity +xrange +xinfo|stream)
+```
+
+The first selector lets the service write and trim its own stream only. The second selector gives read access to `events.stream:identity` for the revocation listener. It has `XRANGE` and `XINFO STREAM` only. The service consumes no event stream, so it has no consumer group commands (`XREADGROUP`, `XACK`, and others) on any stream.
 
 ## The client
 

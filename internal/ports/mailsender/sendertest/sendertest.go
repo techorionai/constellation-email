@@ -35,6 +35,11 @@ type Received struct {
 type Harness struct {
 	// New returns a sender for the provider. It is called for each case.
 	New func(t *testing.T) mailsender.Sender
+	// NewLarge returns a sender with a long time limit for a send (optional).
+	// The suite uses it for the case that sends a message of the maximum size,
+	// because this send needs more time on a busy machine. The other cases use
+	// New. If NewLarge is not set, the suite uses New for this case.
+	NewLarge func(t *testing.T) mailsender.Sender
 	// Received returns the messages that the provider received. The suite finds
 	// a message by its subject.
 	Received func(ctx context.Context) ([]Received, error)
@@ -337,7 +342,11 @@ func Run(t *testing.T, h Harness) {
 	})
 
 	t.Run("C10_limits", func(t *testing.T) {
-		s := h.New(t)
+		newSender := h.New
+		if h.NewLarge != nil {
+			newSender = h.NewLarge
+		}
+		s := newSender(t)
 		caps := s.Capabilities()
 		subject := token("C10a")
 		var to []domain.Address

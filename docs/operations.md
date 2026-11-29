@@ -71,6 +71,7 @@ Two or more instances can run. Each takes a row with a lease of `EMAIL_INBOUND__
 | `constellation.email.queue.depth` | Gauge | none |
 | `constellation.email.messages.accepted` | Counter | none |
 | `constellation.email.inbound_messages` | Counter | `result` (`available`, `failed`, `retry`, `discarded`, `error`) |
+| `constellation.introspect.revocations` | Counter | `outcome` (`forgotten`, `not_cached`, `ignored`, `bad_entry`, `poll_error`) |
 
 Each call of the provider has a span `email.send` with the attributes `email.provider`, `email.failure_kind`, and `email.failure_reason`.
 

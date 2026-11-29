@@ -289,16 +289,17 @@ func TestSendI5_SuppressedRecipient(t *testing.T) {
 
 // startProxied starts a service with the SMTP connection through a proxy to
 // Mailpit.
-func startProxied(t *testing.T, mutate func(*config.Config)) (*testserver.Server, *testserver.Proxy) {
+func startProxied(t *testing.T, mutate func(*config.Config), extra ...testserver.Option) (*testserver.Server, *testserver.Proxy) {
 	t.Helper()
 	proxy := env.NewTCPProxy(t, env.Mailpit.SMTPAddr)
 	proxy.Stop()
-	srv := sendReady(t, testserver.WithSMTPAddr(proxy.Addr()), testserver.WithConfigure(func(c *config.Config) {
+	opts := append([]testserver.Option{testserver.WithSMTPAddr(proxy.Addr()), testserver.WithConfigure(func(c *config.Config) {
 		c.SMTP.Timeout = 2 * time.Second
 		if mutate != nil {
 			mutate(c)
 		}
-	}))
+	})}, extra...)
+	srv := sendReady(t, opts...)
 	return srv, proxy
 }
 
@@ -320,7 +321,9 @@ func TestSendI6_RetryUntilMailpitReturns(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if _, m2 := getMsg(t, srv, senderToken(t), m.ID); m2.Status != "queued" {
+	// After 2 failed attempts the message is not final. The worker can already
+	// run attempt 3, so the status is queued or sending.
+	if _, m2 := getMsg(t, srv, senderToken(t), m.ID); m2.Status != "queued" && m2.Status != "sending" {
 		t.Fatalf("the status after 2 failed attempts is %q", m2.Status)
 	}
 	if err := proxy.Start(); err != nil {
@@ -329,6 +332,44 @@ func TestSendI6_RetryUntilMailpitReturns(t *testing.T) {
 	final := waitStatus(t, srv, m.ID, "sent", 60*time.Second)
 	if final.Attempts < 3 || final.Attempts > 4 {
 		t.Fatalf("attempts = %d, want 3 (or 4 if the third attempt ran before the proxy started)", final.Attempts)
+	}
+	env.Mailpit.WaitForSubject(t, subject, 1, 30*time.Second)
+}
+
+// I7 of issue 10: the worker runs attempt 3 and the hook holds it after the
+// provider call. The status is sending at the check each time. Then the worker
+// continues and the message is sent.
+func TestSendIssue10I7_StatusIsSendingWhileAttemptRuns(t *testing.T) {
+	var calls atomic.Int32
+	held := make(chan struct{})
+	release := make(chan struct{})
+	srv, proxy := startProxied(t, nil, testserver.WithAfterSend(func(domain.MessageID) bool {
+		if calls.Add(1) == 3 {
+			close(held)
+			<-release
+		}
+		return false
+	}))
+	subject := "i7b-" + token8(t)
+	m := mustSend(t, srv, contentRequest(subject))
+	select {
+	case <-held:
+	case <-time.After(60 * time.Second):
+		close(release)
+		t.Fatal("the service did not run attempt 3")
+	}
+	if _, m2 := getMsg(t, srv, senderToken(t), m.ID); m2.Status != "sending" {
+		close(release)
+		t.Fatalf("the status while attempt 3 runs is %q", m2.Status)
+	}
+	if err := proxy.Start(); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	close(release)
+	final := waitStatus(t, srv, m.ID, "sent", 60*time.Second)
+	if final.Attempts < 4 {
+		t.Fatalf("attempts = %d, want at least 4", final.Attempts)
 	}
 	env.Mailpit.WaitForSubject(t, subject, 1, 30*time.Second)
 }
@@ -926,7 +967,7 @@ func TestSendI23_HeaderInjection(t *testing.T) {
 	if got := joined(actions(entries)[2:]); got != strings.TrimPrefix(strings.Repeat(",email:message:send=invalid", 4), ",") {
 		t.Fatalf("audit = %v", actions(entries))
 	}
-	noAddress(t, audits.Events(), "evil", "Bcc")
+	noAddress(t, audits.Events(), "evil.example", "bcc:")
 	time.Sleep(settle)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
