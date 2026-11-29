@@ -286,12 +286,12 @@ func actions(entries []testserver.AuditEntry) []string {
 func noAddress(t *testing.T, evs []testserver.CloudEvent, needles ...string) {
 	t.Helper()
 	for _, ev := range evs {
-		text := strings.ToLower(string(ev.Data))
+		text := strings.ToLower(maskUUIDs(string(ev.Data)))
 		if strings.Contains(text, "@") {
 			t.Errorf("the audit entry has an address: %s", text)
 		}
 		for _, n := range needles {
-			if strings.Contains(text, strings.ToLower(n)) {
+			if entryHas(string(ev.Data), n) {
 				t.Errorf("the audit entry has %q: %s", n, text)
 			}
 		}

@@ -41,7 +41,7 @@ func harness(t *testing.T, mp *testserver.Mailpit, mutate func(*smtp.Config)) se
 	return sendertest.Harness{
 		New: func(t *testing.T) mailsender.Sender { return newSender(t, 2*time.Second) },
 		// The send of a message of the maximum size needs more time on a busy runner.
-		NewLarge: func(t *testing.T) mailsender.Sender { return newSender(t, 30*time.Second) },
+		NewLarge:      func(t *testing.T) mailsender.Sender { return newSender(t, 30*time.Second) },
 		Received:      mp.Received,
 		Stop:          func(*testing.T) { proxy.Stop() },
 		Stall:         func(*testing.T) { proxy.SetBlackhole(true) },
