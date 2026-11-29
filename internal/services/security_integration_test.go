@@ -23,6 +23,11 @@ func TestI6_DatabaseUnavailable(t *testing.T) {
 	admin := adminToken(t)
 	mustCreateTemplate(t, srv, admin, "before-outage")
 	audited(t, audits, 1)
+	// The relay can send an entry to the stream before it marks the row as
+	// published. A stop of the database in this gap makes the relay send the
+	// entry again after the restart. Wait for the mark, so that the outage
+	// starts with no entry in flight.
+	waitCount(t, srv, 1, `SELECT count(*) FROM platform_audit_outbox WHERE published_at IS NOT NULL`)
 
 	proxy.Stop()
 	resp := createTemplate(t, srv, admin, templateBody("during-outage"))
