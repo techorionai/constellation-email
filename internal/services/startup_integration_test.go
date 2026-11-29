@@ -65,8 +65,8 @@ func TestI1_Startup(t *testing.T) {
 		} `json:"items"`
 	}
 	catalog.JSON(t, &page)
-	if len(page.Items) != 6 || len(want) != 6 {
-		t.Fatalf("catalog = %+v, want 6 types", page.Items)
+	if len(page.Items) != 7 || len(want) != 7 {
+		t.Fatalf("catalog = %+v, want 7 types", page.Items)
 	}
 	for _, it := range page.Items {
 		if !want[it.Type] || it.App != "email" || it.Source != "/email" {
