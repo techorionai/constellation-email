@@ -17,6 +17,7 @@ const (
 	OpSenderRulesList  = "SenderRules_list"
 	OpSuppressionsList = "Suppressions_list"
 	OpMessagesList     = "Messages_list"
+	OpInboundList      = "InboundMessages_list"
 )
 
 // checkBytes is the length of the check value at the end of a token.

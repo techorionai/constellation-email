@@ -104,7 +104,7 @@ The SES adapter uses the SES API v2 operation `SendEmail` with raw content. The 
 | `EMAIL_SES__CONFIGURATION_SET` | empty | Optional. Event publishing needs it |
 | `EMAIL_SES__ACCESS_KEY_ID` | empty | An empty value uses the default AWS chain: environment, container role, or instance role. A role is the best practice, and it has no secret |
 | `EMAIL_SES__SECRET_ACCESS_KEY_SECRET` | `ses/secret-access-key` | The name of the secret with the secret access key. The service reads it only if `ACCESS_KEY_ID` is set |
-| `EMAIL_SES__ENDPOINT` | empty | For an emulator. It must be `https` unless `ALLOW_INSECURE=true` |
+| `EMAIL_SES__ENDPOINT` | empty | The SES endpoint, for an emulator. It must be `https` unless `ALLOW_INSECURE=true`. It is not used for S3 (see `EMAIL_SES__INBOUND__S3_ENDPOINT`) |
 | `EMAIL_SES__ALLOW_INSECURE` | `false` | Permits an `http` endpoint |
 | `EMAIL_SES__TIMEOUT` | `30s` | 1 s to 120 s. The limit of one send |
 | `EMAIL_SES__MAX_MESSAGE_BYTES` | `10485760` | 4 MiB to 28 MiB |
@@ -177,3 +177,54 @@ The tests use the MiniStack emulator. They do not use the real AWS service, and 
 1. Send a message with the API to the SES mailbox simulator addresses `success@simulator.amazonses.com`, `bounce@simulator.amazonses.com`, and `complaint@simulator.amazonses.com`.
 2. Read the `Message-ID` header of a received message. It must equal `message_id_header` of the message.
 3. Check that the recipient statuses change to `delivered`, `bounced`, and `complained`, and that the bounce and the complaint make a suppression.
+
+### Receive email with SES
+
+Inbound email is off by default. Set `EMAIL_INBOUND__ENABLED=true` to store received messages. The provider-neutral settings are in [Configuration](configuration.md).
+
+| Variable | Default | Rule |
+| -------- | ------- | ---- |
+| `EMAIL_SES__INBOUND__S3_BUCKET` | empty | The bucket of the S3 action. An empty value means that the service has no stored form. It then refuses a notice with a stored message with 403 `notification_refused` |
+| `EMAIL_SES__INBOUND__S3_PREFIX` | empty | The start of each object key of the S3 action |
+| `EMAIL_SES__INBOUND__S3_REGION` | `EMAIL_SES__REGION` | The region of the bucket |
+| `EMAIL_SES__INBOUND__S3_ENDPOINT` | empty | The S3 endpoint, for an emulator. It must be `https` unless `EMAIL_SES__ALLOW_INSECURE=true`. It is not the SES endpoint: `EMAIL_SES__ENDPOINT` is for SES only, and the S3 client does not use it |
+| `EMAIL_SES__INBOUND__S3_TIMEOUT` | `60s` | 5 s to 300 s. It must be less than `EMAIL_INBOUND__PROCESS_TIMEOUT` |
+
+The service reads these variables only if `EMAIL_PROVIDER=ses`. The S3 client uses the credentials and the insecure rule (`EMAIL_SES__ALLOW_INSECURE`) of the SES settings. It has its own endpoint setting. With no `EMAIL_SES__INBOUND__S3_ENDPOINT`, the client uses the AWS S3 endpoint of the region.
+
+Set up SES receiving:
+
+1. Verify a domain or a subdomain for receiving. Add the MX record of the SES region to the DNS zone. SES receiving is not in each region. Use a region of the current list: https://docs.aws.amazon.com/ses/latest/dg/regions.html.
+2. Make a receipt rule set and a receipt rule for the recipients.
+3. Use the S3 action with an SNS topic as the recommended action. Set the bucket and the object key prefix. Do not set a KMS key on the action. The service refuses a notice of an S3 action with a KMS key (reason `ses_client_side_encryption`), because the service has no client-side decryption. Use the default encryption of the bucket (SSE-S3 or SSE-KMS). It is transparent for the service.
+4. The SNS action with the encoding `BASE64` is for messages of 150 KB or less. SES bounces a larger message with this action. The notice has the message.
+5. Set the topic of the action in `EMAIL_SES__SNS__TOPIC_ARNS`, and subscribe the endpoint of the service to it (see "Set up the notifications").
+6. Add a bucket policy that permits `s3:PutObject` for the principal `ses.amazonaws.com`, with the conditions `AWS:SourceAccount` and `AWS:SourceArn`:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "AllowSESPut",
+         "Effect": "Allow",
+         "Principal": { "Service": "ses.amazonaws.com" },
+         "Action": "s3:PutObject",
+         "Resource": "arn:aws:s3:::<bucket>/<prefix>*",
+         "Condition": {
+           "StringEquals": { "AWS:SourceAccount": "<account>" },
+           "StringLike": { "AWS:SourceArn": "arn:aws:ses:<region>:<account>:receipt-rule-set/*" }
+         }
+       }
+     ]
+   }
+   ```
+
+7. Give the service the IAM action `s3:GetObject` on the bucket and the prefix. It needs no other S3 action. The service does not delete an object.
+8. Add an S3 lifecycle rule that deletes the objects after 3 days or more. The service reads an object for the time `EMAIL_INBOUND__MAX_AGE` (24 hours by default) at most.
+
+The service checks the store location of an `S3` action against the bucket and the prefix of the configuration, before it stores the row. The S3 adapter repeats the check before each request. A notice for another location gives 403 `notification_refused`.
+
+#### Test receiving with a real account
+
+The tests use the MiniStack emulator for S3. The emulator does not receive mail, so the tests post signed SNS notices that the tests build. Do this check by hand once for each new account or region: send a message from a mail client to an address of the receiving domain, and check that the service has an `available` message and that `InboundMessages_get` gives the same subject.

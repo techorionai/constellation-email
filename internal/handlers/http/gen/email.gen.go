@@ -61,6 +61,33 @@ func (e EmailFailureCode) Valid() bool {
 	}
 }
 
+// Defines values for InboundVerdict.
+const (
+	Fail        InboundVerdict = "fail"
+	Gray        InboundVerdict = "gray"
+	None        InboundVerdict = "none"
+	Pass        InboundVerdict = "pass"
+	Unavailable InboundVerdict = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the InboundVerdict enum.
+func (e InboundVerdict) Valid() bool {
+	switch e {
+	case Fail:
+		return true
+	case Gray:
+		return true
+	case None:
+		return true
+	case Pass:
+		return true
+	case Unavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MessageStatus.
 const (
 	MessageStatusFailed        MessageStatus = "failed"
@@ -613,6 +640,173 @@ type FieldError struct {
 // This rule also applies to the result of a template render of the subject.
 type HeaderText = string
 
+// InboundAddress A mailbox of an inbound message header.
+type InboundAddress struct {
+	// Address The email address.
+	Address EmailAddress `json:"address"`
+
+	// Name The display name.
+	Name *InboundHeaderText `json:"name,omitempty"`
+}
+
+// InboundAttachment A file attached to an inbound message.
+type InboundAttachment struct {
+	// ContentId The `Content-ID` of the part.
+	ContentId *InboundHeaderText `json:"contentId,omitempty"`
+
+	// ContentType The content type that the sender declared, in lower case and with no parameter.
+	// The value is from an unknown sender. A consumer must not use it as the content type of a response.
+	ContentType string `json:"contentType"`
+
+	// Filename Safe file name. The service deletes each path part, each control character, each format character, each line or paragraph separator, and each double quote.
+	// It removes leading dots and trailing dots and spaces. If no text remains, or the name is only dots or a reserved device name, the service uses `attachment-<index>`.
+	Filename *InboundFileName `json:"filename,omitempty"`
+
+	// Index Index of the attachment in the order of the MIME parts. Use it with `InboundMessages_getAttachment`.
+	Index int32 `json:"index"`
+
+	// Inline True for `Content-Disposition: inline` with a `Content-ID`.
+	Inline bool `json:"inline"`
+
+	// SizeBytes Decoded size in bytes.
+	SizeBytes int64 `json:"sizeBytes"`
+}
+
+// InboundFileName Safe file name of an attachment.
+// It has no slash, no backslash, no double quote, no control character, no format character, and no line or paragraph separator.
+// It does not start with a dot. It does not end with a dot or a space.
+// The name is never `.` or `..`, and never a reserved device name (for example `CON`, `NUL`, or `COM1`). The pattern does not check the device names. The service does.
+// The pattern uses Unicode property classes. A client must use it in Unicode mode (the `u` flag in ECMAScript).
+type InboundFileName = string
+
+// InboundHeaderText Text of a decoded header (RFC 2047), for example a subject or a display name.
+// It has no control character, no format character (for example U+200B or U+202E), and no line or paragraph separator.
+// The pattern uses Unicode property classes. A client must use it in Unicode mode (the `u` flag in ECMAScript). It then gives the same result as Go RE2.
+type InboundHeaderText = string
+
+// InboundMessage An inbound message that the service stored and parsed.
+type InboundMessage struct {
+	// Attachments The attachments.
+	Attachments []InboundAttachment `json:"attachments"`
+
+	// AutoSubmitted True if the header `Auto-Submitted` is present and not `no` (RFC 3834).
+	AutoSubmitted bool `json:"autoSubmitted"`
+
+	// Cc The mailboxes of the `Cc` header.
+	Cc *[]InboundAddress `json:"cc,omitempty"`
+
+	// Date The time of the `Date` header.
+	Date *time.Time `json:"date,omitempty"`
+
+	// From The mailboxes of the `From` header. The list is empty if the message has no valid `From` mailbox.
+	From []InboundAddress `json:"from"`
+
+	// Html The HTML part as UTF-8. A maximum of 2 MiB in bytes. The content is from an unknown sender. A consumer must sanitize it before it shows it.
+	Html *string `json:"html,omitempty"`
+
+	// HtmlTruncated True if the service cut `html`. The full part is in the raw message.
+	HtmlTruncated bool `json:"htmlTruncated"`
+
+	// Id ID of the inbound message.
+	Id ResourceId `json:"id"`
+
+	// InReplyTo The `In-Reply-To` header. It can have a host name or the address of a person.
+	InReplyTo *MessageIdText `json:"inReplyTo,omitempty"`
+
+	// MessageIdHeader The `Message-ID` header. It can have a host name or the address of a person.
+	MessageIdHeader *MessageIdText `json:"messageIdHeader,omitempty"`
+
+	// ReceivedAt Time when the service received the message.
+	ReceivedAt time.Time `json:"receivedAt"`
+
+	// Recipients The envelope recipients.
+	Recipients []EmailAddress `json:"recipients"`
+
+	// References The IDs of the `References` header. They can have a host name or the address of a person.
+	References *[]MessageIdText `json:"references,omitempty"`
+
+	// ReplyTo The mailboxes of the `Reply-To` header.
+	ReplyTo *[]InboundAddress `json:"replyTo,omitempty"`
+
+	// Sender The mailboxes of the `Sender` header.
+	Sender *[]InboundAddress `json:"sender,omitempty"`
+
+	// SizeBytes Size of the raw message in bytes.
+	SizeBytes int64 `json:"sizeBytes"`
+
+	// Subject The decoded subject.
+	Subject *InboundHeaderText `json:"subject,omitempty"`
+
+	// Text The text part as UTF-8. A maximum of 2 MiB in bytes. The number of characters is never more than the number of bytes, so the schema limit is 2097152 characters.
+	Text *string `json:"text,omitempty"`
+
+	// TextTruncated True if the service cut `text`. The full part is in the raw message.
+	TextTruncated bool `json:"textTruncated"`
+
+	// To The mailboxes of the `To` header.
+	To *[]InboundAddress `json:"to,omitempty"`
+
+	// Verdicts The results of the checks.
+	Verdicts InboundVerdicts `json:"verdicts"`
+}
+
+// InboundMessagePage A page of inbound messages.
+type InboundMessagePage struct {
+	// Items Items of the page.
+	Items []InboundMessageSummary `json:"items"`
+
+	// NextPageToken Token for the next page. No value means that this is the last page.
+	NextPageToken *string `json:"nextPageToken,omitempty"`
+}
+
+// InboundMessageSummary An item of the list of inbound messages. It has no address and no subject.
+type InboundMessageSummary struct {
+	// AttachmentCount Number of attachments.
+	AttachmentCount int32 `json:"attachmentCount"`
+
+	// AutoSubmitted True if the header `Auto-Submitted` is present and not `no` (RFC 3834).
+	AutoSubmitted bool `json:"autoSubmitted"`
+
+	// Id ID of the inbound message.
+	Id ResourceId `json:"id"`
+
+	// IsReply True if the message has `In-Reply-To` or `References`.
+	IsReply bool `json:"isReply"`
+
+	// ReceivedAt Time when the service received the message.
+	ReceivedAt time.Time `json:"receivedAt"`
+
+	// RecipientCount Number of envelope recipients.
+	RecipientCount int32 `json:"recipientCount"`
+
+	// SizeBytes Size of the raw message in bytes.
+	SizeBytes int64 `json:"sizeBytes"`
+
+	// Verdicts The results of the checks.
+	Verdicts InboundVerdicts `json:"verdicts"`
+}
+
+// InboundVerdict Result of one check. `none` means no check. `unavailable` means that the check failed to run.
+type InboundVerdict string
+
+// InboundVerdicts The results of the checks of an inbound message. A consumer must not trust a `From` address if `dmarc` is not `pass`.
+type InboundVerdicts struct {
+	// Dkim Result of the DKIM check.
+	Dkim InboundVerdict `json:"dkim"`
+
+	// Dmarc Result of the DMARC check.
+	Dmarc InboundVerdict `json:"dmarc"`
+
+	// Spam Result of the spam check.
+	Spam InboundVerdict `json:"spam"`
+
+	// Spf Result of the SPF check.
+	Spf InboundVerdict `json:"spf"`
+
+	// Virus Result of the virus check.
+	Virus InboundVerdict `json:"virus"`
+}
+
 // Message A message in the queue or sent. It has the metadata and the status for each recipient.
 // It does not have the subject, the text, the HTML, or the template variables.
 // The service deletes a message 24 hours after `sendAt`. After this time, a read gives 404 `message_not_found`.
@@ -964,6 +1158,12 @@ type CursorPageParamsPageToken = string
 // IdempotencyKeyHeader defines model for IdempotencyKeyHeader.
 type IdempotencyKeyHeader = string
 
+// InboundMessageFiltersReceivedFrom defines model for InboundMessageFilters.receivedFrom.
+type InboundMessageFiltersReceivedFrom = time.Time
+
+// InboundMessageFiltersReceivedTo defines model for InboundMessageFilters.receivedTo.
+type InboundMessageFiltersReceivedTo = time.Time
+
 // MessageFiltersCreatedFrom defines model for MessageFilters.createdFrom.
 type MessageFiltersCreatedFrom = time.Time
 
@@ -978,6 +1178,21 @@ type SenderRuleFilters = AppKey
 
 // SuppressionFilters Reason of a suppression.
 type SuppressionFilters = SuppressionReason
+
+// InboundMessagesListParams defines parameters for InboundMessagesList.
+type InboundMessagesListParams struct {
+	// PageToken Opaque token from `nextPageToken` of the previous page.
+	PageToken *CursorPageParamsPageToken `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+
+	// PageSize Maximum number of items in the page.
+	PageSize *CursorPageParamsPageSize `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+
+	// ReceivedFrom Show only messages with `receivedAt` at or after this time.
+	ReceivedFrom *InboundMessageFiltersReceivedFrom `form:"receivedFrom,omitempty" json:"receivedFrom,omitempty"`
+
+	// ReceivedTo Show only messages with `receivedAt` before this time.
+	ReceivedTo *InboundMessageFiltersReceivedTo `form:"receivedTo,omitempty" json:"receivedTo,omitempty"`
+}
 
 // MessagesListParams defines parameters for MessagesList.
 type MessagesListParams struct {
@@ -1125,6 +1340,18 @@ func (t *SendMessageRequest) UnmarshalJSON(b []byte) error {
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 
+	// (GET /v1/inbound-messages)
+	InboundMessagesList(w http.ResponseWriter, r *http.Request, params InboundMessagesListParams)
+
+	// (GET /v1/inbound-messages/{id})
+	InboundMessagesGet(w http.ResponseWriter, r *http.Request, id ResourceId)
+
+	// (GET /v1/inbound-messages/{id}/attachments/{index})
+	InboundMessagesGetAttachment(w http.ResponseWriter, r *http.Request, id ResourceId, index int32)
+
+	// (GET /v1/inbound-messages/{id}/raw)
+	InboundMessagesGetRaw(w http.ResponseWriter, r *http.Request, id ResourceId)
+
 	// (GET /v1/messages)
 	MessagesList(w http.ResponseWriter, r *http.Request, params MessagesListParams)
 
@@ -1182,6 +1409,165 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// InboundMessagesList operation middleware
+func (siw *ServerInterfaceWrapper) InboundMessagesList(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params InboundMessagesListParams
+
+	// ------------- Optional query parameter "pageToken" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "pageToken", r.URL.Query(), &params.PageToken, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageToken"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageToken", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "pageSize" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "pageSize", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageSize"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageSize", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "receivedFrom" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "receivedFrom", r.URL.Query(), &params.ReceivedFrom, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "receivedFrom"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "receivedFrom", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "receivedTo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "receivedTo", r.URL.Query(), &params.ReceivedTo, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "receivedTo"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "receivedTo", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InboundMessagesList(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InboundMessagesGet operation middleware
+func (siw *ServerInterfaceWrapper) InboundMessagesGet(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ResourceId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InboundMessagesGet(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InboundMessagesGetAttachment operation middleware
+func (siw *ServerInterfaceWrapper) InboundMessagesGetAttachment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ResourceId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "index" -------------
+	var index int32
+
+	err = runtime.BindStyledParameterWithOptions("simple", "index", r.PathValue("index"), &index, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int32", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "index", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InboundMessagesGetAttachment(w, r, id, index)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InboundMessagesGetRaw operation middleware
+func (siw *ServerInterfaceWrapper) InboundMessagesGetRaw(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ResourceId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InboundMessagesGetRaw(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // MessagesList operation middleware
 func (siw *ServerInterfaceWrapper) MessagesList(w http.ResponseWriter, r *http.Request) {
@@ -1831,6 +2217,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/inbound-messages", wrapper.InboundMessagesList)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/inbound-messages/{id}", wrapper.InboundMessagesGet)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/inbound-messages/{id}/attachments/{index}", wrapper.InboundMessagesGetAttachment)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/inbound-messages/{id}/raw", wrapper.InboundMessagesGetRaw)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/messages", wrapper.MessagesList)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/messages", wrapper.MessagesSend)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/messages/{id}", wrapper.MessagesGet)
@@ -1849,6 +2239,823 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/templates/{id}", wrapper.TemplatesUpdate)
 
 	return m
+}
+
+type InboundMessagesListRequestObject struct {
+	Params InboundMessagesListParams
+}
+
+type InboundMessagesListResponseObject interface {
+	VisitInboundMessagesListResponse(w http.ResponseWriter) error
+}
+
+type InboundMessagesList200ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesList200JSONResponse struct {
+	Body    InboundMessagePage
+	Headers InboundMessagesList200ResponseHeaders
+}
+
+func (response InboundMessagesList200JSONResponse) VisitInboundMessagesListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesList400ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesList400ApplicationProblemPlusJSONResponse struct {
+	Body    EmailBadRequest
+	Headers InboundMessagesList400ResponseHeaders
+}
+
+func (response InboundMessagesList400ApplicationProblemPlusJSONResponse) VisitInboundMessagesListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesList401ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesList401ApplicationProblemPlusJSONResponse struct {
+	Body    EmailUnauthorized
+	Headers InboundMessagesList401ResponseHeaders
+}
+
+func (response InboundMessagesList401ApplicationProblemPlusJSONResponse) VisitInboundMessagesListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesList403ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesList403ApplicationProblemPlusJSONResponse struct {
+	Body    EmailForbidden
+	Headers InboundMessagesList403ResponseHeaders
+}
+
+func (response InboundMessagesList403ApplicationProblemPlusJSONResponse) VisitInboundMessagesListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesList429ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+	RetryAfter   int32
+}
+
+type InboundMessagesList429ApplicationProblemPlusJSONResponse struct {
+	Body    EmailTooManyRequests
+	Headers InboundMessagesList429ResponseHeaders
+}
+
+func (response InboundMessagesList429ApplicationProblemPlusJSONResponse) VisitInboundMessagesListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesList500ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesList500ApplicationProblemPlusJSONResponse struct {
+	Body    EmailInternalServerError
+	Headers InboundMessagesList500ResponseHeaders
+}
+
+func (response InboundMessagesList500ApplicationProblemPlusJSONResponse) VisitInboundMessagesListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesList503ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+	RetryAfter   *int32
+}
+
+type InboundMessagesList503ApplicationProblemPlusJSONResponse struct {
+	Body    EmailServiceUnavailable
+	Headers InboundMessagesList503ResponseHeaders
+}
+
+func (response InboundMessagesList503ApplicationProblemPlusJSONResponse) VisitInboundMessagesListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetRequestObject struct {
+	Id ResourceId `json:"id"`
+}
+
+type InboundMessagesGetResponseObject interface {
+	VisitInboundMessagesGetResponse(w http.ResponseWriter) error
+}
+
+type InboundMessagesGet200ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGet200JSONResponse struct {
+	Body    InboundMessage
+	Headers InboundMessagesGet200ResponseHeaders
+}
+
+func (response InboundMessagesGet200JSONResponse) VisitInboundMessagesGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGet400ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGet400ApplicationProblemPlusJSONResponse struct {
+	Body    EmailBadRequest
+	Headers InboundMessagesGet400ResponseHeaders
+}
+
+func (response InboundMessagesGet400ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGet401ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGet401ApplicationProblemPlusJSONResponse struct {
+	Body    EmailUnauthorized
+	Headers InboundMessagesGet401ResponseHeaders
+}
+
+func (response InboundMessagesGet401ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGet403ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGet403ApplicationProblemPlusJSONResponse struct {
+	Body    EmailForbidden
+	Headers InboundMessagesGet403ResponseHeaders
+}
+
+func (response InboundMessagesGet403ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGet404ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGet404ApplicationProblemPlusJSONResponse struct {
+	Body    EmailNotFound
+	Headers InboundMessagesGet404ResponseHeaders
+}
+
+func (response InboundMessagesGet404ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGet429ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+	RetryAfter   int32
+}
+
+type InboundMessagesGet429ApplicationProblemPlusJSONResponse struct {
+	Body    EmailTooManyRequests
+	Headers InboundMessagesGet429ResponseHeaders
+}
+
+func (response InboundMessagesGet429ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGet500ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGet500ApplicationProblemPlusJSONResponse struct {
+	Body    EmailInternalServerError
+	Headers InboundMessagesGet500ResponseHeaders
+}
+
+func (response InboundMessagesGet500ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGet503ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+	RetryAfter   *int32
+}
+
+type InboundMessagesGet503ApplicationProblemPlusJSONResponse struct {
+	Body    EmailServiceUnavailable
+	Headers InboundMessagesGet503ResponseHeaders
+}
+
+func (response InboundMessagesGet503ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetAttachmentRequestObject struct {
+	Id    ResourceId `json:"id"`
+	Index int32      `json:"index"`
+}
+
+type InboundMessagesGetAttachmentResponseObject interface {
+	VisitInboundMessagesGetAttachmentResponse(w http.ResponseWriter) error
+}
+
+type InboundMessagesGetAttachment200ResponseHeaders struct {
+	CacheControl        string
+	ContentDisposition  string
+	Pragma              string
+	XContentTypeOptions string
+}
+
+type InboundMessagesGetAttachment200ApplicationoctetStreamResponse struct {
+	Body          io.Reader
+	Headers       InboundMessagesGetAttachment200ResponseHeaders
+	ContentLength int64
+}
+
+func (response InboundMessagesGetAttachment200ApplicationoctetStreamResponse) VisitInboundMessagesGetAttachmentResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Content-Disposition", fmt.Sprint(response.Headers.ContentDisposition))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.Header().Set("X-Content-Type-Options", fmt.Sprint(response.Headers.XContentTypeOptions))
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type InboundMessagesGetAttachment400ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGetAttachment400ApplicationProblemPlusJSONResponse struct {
+	Body    EmailBadRequest
+	Headers InboundMessagesGetAttachment400ResponseHeaders
+}
+
+func (response InboundMessagesGetAttachment400ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetAttachment401ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGetAttachment401ApplicationProblemPlusJSONResponse struct {
+	Body    EmailUnauthorized
+	Headers InboundMessagesGetAttachment401ResponseHeaders
+}
+
+func (response InboundMessagesGetAttachment401ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetAttachment403ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGetAttachment403ApplicationProblemPlusJSONResponse struct {
+	Body    EmailForbidden
+	Headers InboundMessagesGetAttachment403ResponseHeaders
+}
+
+func (response InboundMessagesGetAttachment403ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetAttachment404ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGetAttachment404ApplicationProblemPlusJSONResponse struct {
+	Body    EmailNotFound
+	Headers InboundMessagesGetAttachment404ResponseHeaders
+}
+
+func (response InboundMessagesGetAttachment404ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetAttachment429ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+	RetryAfter   int32
+}
+
+type InboundMessagesGetAttachment429ApplicationProblemPlusJSONResponse struct {
+	Body    EmailTooManyRequests
+	Headers InboundMessagesGetAttachment429ResponseHeaders
+}
+
+func (response InboundMessagesGetAttachment429ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetAttachment500ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGetAttachment500ApplicationProblemPlusJSONResponse struct {
+	Body    EmailInternalServerError
+	Headers InboundMessagesGetAttachment500ResponseHeaders
+}
+
+func (response InboundMessagesGetAttachment500ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetAttachment503ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+	RetryAfter   *int32
+}
+
+type InboundMessagesGetAttachment503ApplicationProblemPlusJSONResponse struct {
+	Body    EmailServiceUnavailable
+	Headers InboundMessagesGetAttachment503ResponseHeaders
+}
+
+func (response InboundMessagesGetAttachment503ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetRawRequestObject struct {
+	Id ResourceId `json:"id"`
+}
+
+type InboundMessagesGetRawResponseObject interface {
+	VisitInboundMessagesGetRawResponse(w http.ResponseWriter) error
+}
+
+type InboundMessagesGetRaw200ResponseHeaders struct {
+	CacheControl        string
+	ContentDisposition  string
+	Pragma              string
+	XContentTypeOptions string
+}
+
+type InboundMessagesGetRaw200Messagerfc822Response struct {
+	Body          io.Reader
+	Headers       InboundMessagesGetRaw200ResponseHeaders
+	ContentLength int64
+}
+
+func (response InboundMessagesGetRaw200Messagerfc822Response) VisitInboundMessagesGetRawResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "message/rfc822")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Content-Disposition", fmt.Sprint(response.Headers.ContentDisposition))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.Header().Set("X-Content-Type-Options", fmt.Sprint(response.Headers.XContentTypeOptions))
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type InboundMessagesGetRaw400ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGetRaw400ApplicationProblemPlusJSONResponse struct {
+	Body    EmailBadRequest
+	Headers InboundMessagesGetRaw400ResponseHeaders
+}
+
+func (response InboundMessagesGetRaw400ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetRawResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetRaw401ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGetRaw401ApplicationProblemPlusJSONResponse struct {
+	Body    EmailUnauthorized
+	Headers InboundMessagesGetRaw401ResponseHeaders
+}
+
+func (response InboundMessagesGetRaw401ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetRawResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetRaw403ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGetRaw403ApplicationProblemPlusJSONResponse struct {
+	Body    EmailForbidden
+	Headers InboundMessagesGetRaw403ResponseHeaders
+}
+
+func (response InboundMessagesGetRaw403ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetRawResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetRaw404ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGetRaw404ApplicationProblemPlusJSONResponse struct {
+	Body    EmailNotFound
+	Headers InboundMessagesGetRaw404ResponseHeaders
+}
+
+func (response InboundMessagesGetRaw404ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetRawResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetRaw429ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+	RetryAfter   int32
+}
+
+type InboundMessagesGetRaw429ApplicationProblemPlusJSONResponse struct {
+	Body    EmailTooManyRequests
+	Headers InboundMessagesGetRaw429ResponseHeaders
+}
+
+func (response InboundMessagesGetRaw429ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetRawResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetRaw500ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+}
+
+type InboundMessagesGetRaw500ApplicationProblemPlusJSONResponse struct {
+	Body    EmailInternalServerError
+	Headers InboundMessagesGetRaw500ResponseHeaders
+}
+
+func (response InboundMessagesGetRaw500ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetRawResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InboundMessagesGetRaw503ResponseHeaders struct {
+	CacheControl string
+	Pragma       string
+	RetryAfter   *int32
+}
+
+type InboundMessagesGetRaw503ApplicationProblemPlusJSONResponse struct {
+	Body    EmailServiceUnavailable
+	Headers InboundMessagesGetRaw503ResponseHeaders
+}
+
+func (response InboundMessagesGetRaw503ApplicationProblemPlusJSONResponse) VisitInboundMessagesGetRawResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Pragma", fmt.Sprint(response.Headers.Pragma))
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type MessagesListRequestObject struct {
@@ -4991,6 +6198,18 @@ func (response TemplatesUpdate503ApplicationProblemPlusJSONResponse) VisitTempla
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 
+	// (GET /v1/inbound-messages)
+	InboundMessagesList(ctx context.Context, request InboundMessagesListRequestObject) (InboundMessagesListResponseObject, error)
+
+	// (GET /v1/inbound-messages/{id})
+	InboundMessagesGet(ctx context.Context, request InboundMessagesGetRequestObject) (InboundMessagesGetResponseObject, error)
+
+	// (GET /v1/inbound-messages/{id}/attachments/{index})
+	InboundMessagesGetAttachment(ctx context.Context, request InboundMessagesGetAttachmentRequestObject) (InboundMessagesGetAttachmentResponseObject, error)
+
+	// (GET /v1/inbound-messages/{id}/raw)
+	InboundMessagesGetRaw(ctx context.Context, request InboundMessagesGetRawRequestObject) (InboundMessagesGetRawResponseObject, error)
+
 	// (GET /v1/messages)
 	MessagesList(ctx context.Context, request MessagesListRequestObject) (MessagesListResponseObject, error)
 
@@ -5077,6 +6296,111 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// InboundMessagesList operation middleware
+func (sh *strictHandler) InboundMessagesList(w http.ResponseWriter, r *http.Request, params InboundMessagesListParams) {
+	var request InboundMessagesListRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.InboundMessagesList(ctx, request.(InboundMessagesListRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InboundMessagesList")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InboundMessagesListResponseObject); ok {
+		if err := validResponse.VisitInboundMessagesListResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InboundMessagesGet operation middleware
+func (sh *strictHandler) InboundMessagesGet(w http.ResponseWriter, r *http.Request, id ResourceId) {
+	var request InboundMessagesGetRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.InboundMessagesGet(ctx, request.(InboundMessagesGetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InboundMessagesGet")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InboundMessagesGetResponseObject); ok {
+		if err := validResponse.VisitInboundMessagesGetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InboundMessagesGetAttachment operation middleware
+func (sh *strictHandler) InboundMessagesGetAttachment(w http.ResponseWriter, r *http.Request, id ResourceId, index int32) {
+	var request InboundMessagesGetAttachmentRequestObject
+
+	request.Id = id
+	request.Index = index
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.InboundMessagesGetAttachment(ctx, request.(InboundMessagesGetAttachmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InboundMessagesGetAttachment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InboundMessagesGetAttachmentResponseObject); ok {
+		if err := validResponse.VisitInboundMessagesGetAttachmentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InboundMessagesGetRaw operation middleware
+func (sh *strictHandler) InboundMessagesGetRaw(w http.ResponseWriter, r *http.Request, id ResourceId) {
+	var request InboundMessagesGetRawRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.InboundMessagesGetRaw(ctx, request.(InboundMessagesGetRawRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InboundMessagesGetRaw")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InboundMessagesGetRawResponseObject); ok {
+		if err := validResponse.VisitInboundMessagesGetRawResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // MessagesList operation middleware

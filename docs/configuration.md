@@ -20,9 +20,18 @@ The service reads environment variables with the prefix `EMAIL_`. A double under
 | `EMAIL_RETENTION__MESSAGES__*` | `24h` | `retention.Config`. The period counts from the send time of a message |
 | `EMAIL_RETENTION__IDEMPOTENCY_KEYS__*` | `24h` | `retention.Config` |
 | `EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__*` | `72h` | `retention.Config`. The IDs of the provider notifications. With the provider `ses`, the period must be more than `EMAIL_SES__SNS__MAX_AGE` |
+| `EMAIL_RETENTION__INBOUND_MESSAGES__*` | `72h` | `retention.Config`. The inbound messages. The period counts from the receive time. `EMAIL_INBOUND__MAX_AGE` must be less than the period |
+| `EMAIL_INBOUND__ENABLED` | `false` | Turns on the storage of received messages. If it is `false`, the service ignores a receipt (204) |
+| `EMAIL_INBOUND__MAX_MESSAGE_BYTES` | `41943040` | 1 MiB to 40 MiB. A larger raw message fails with `too_large` |
+| `EMAIL_INBOUND__CONCURRENCY` | `1` | 1 to 8. The number of processors. The pool `EMAIL_DATABASE__MAX_CONNS` must also have this number of connections if inbound email is on |
+| `EMAIL_INBOUND__POLL_INTERVAL` | `5s` | 10 ms to 1 minute |
+| `EMAIL_INBOUND__MAX_ATTEMPTS` | `10` | 1 to 100. A message that has this number of attempts and is due again (for example, a process that stopped in each attempt) fails with `fetch_failed` at the next claim |
+| `EMAIL_INBOUND__MAX_AGE` | `24h` | 1 hour to 48 hours. After this time from the receive time (the time that the provider gave, and not later than the arrival of the notice), a message that the processor cannot read fails with `fetch_failed` |
+| `EMAIL_INBOUND__PROCESS_TIMEOUT` | `5m` | 30 s to 15 minutes. The limit of the read and the parse of one message |
+| `EMAIL_INBOUND__ATTACHMENT_CONCURRENCY` | `4` | 1 to 16. The number of attachment reads at the same time |
 | `EMAIL_PROVIDER` | none | Required. `smtp` or `ses` |
 | `EMAIL_SMTP__*` | | The SMTP provider. Read only if the provider is `smtp`. See [Providers](providers.md) |
-| `EMAIL_SES__*` | | The SES provider. Read only if the provider is `ses`. `EMAIL_SES__REGION` and `EMAIL_SES__SNS__TOPIC_ARNS` are required. See [Providers](providers.md) |
+| `EMAIL_SES__*` | | The SES provider. Read only if the provider is `ses`. `EMAIL_SES__REGION` and `EMAIL_SES__SNS__TOPIC_ARNS` are required. `EMAIL_SES__INBOUND__*` has the S3 settings of inbound email. See [Providers](providers.md) |
 | `EMAIL_SECRETS__MASTER_KEY_FILE`, `EMAIL_SECRETS__MASTER_KEY_ID`, `EMAIL_SECRETS__PREVIOUS_KEYS_FILE` | none | `secrets.Config`. The key and the key ID are required. See [Operations](operations.md) |
 | `EMAIL_WORKER__CONCURRENCY` | `4` | 1 to 64 |
 | `EMAIL_WORKER__POLL_INTERVAL` | `1s` | 10 ms to 1 minute |
@@ -40,7 +49,9 @@ The start fails before any connection if one of these checks fails. Each error n
 - With the provider `ses`, `EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__PERIOD` is not more than `EMAIL_SES__SNS__MAX_AGE` plus 5 minutes (the future clock skew) plus `EMAIL_RETENTION__PROVIDER_NOTIFICATIONS__INTERVAL` (the purge interval, 1 hour by default). A replay that is older than the maximum age fails the age check, so the table of the IDs must keep each ID for longer than that time.
 - `EMAIL_WORKER__LEASE` is not more than the time limit of the provider plus 30 seconds.
 - `EMAIL_WORKER__MAX_AGE` is not less than the retention period of the messages.
-- `EMAIL_DATABASE__MAX_CONNS` is less than 10 plus the number of workers.
+- `EMAIL_DATABASE__MAX_CONNS` is less than 10 plus the number of send workers, plus `EMAIL_INBOUND__CONCURRENCY` if inbound email is on.
+- `EMAIL_INBOUND__MAX_AGE` is not less than `EMAIL_RETENTION__INBOUND_MESSAGES__PERIOD`.
+- With the provider `ses`, `EMAIL_SES__INBOUND__S3_TIMEOUT` is not less than `EMAIL_INBOUND__PROCESS_TIMEOUT` (this check also runs with no bucket). With a bucket, a value of the S3 settings is not valid, for example no region, a `EMAIL_SES__INBOUND__S3_ENDPOINT` that is not a URL, or an `http` value of it with no `EMAIL_SES__ALLOW_INSECURE=true`.
 
 After the connection, the start also fails if the provider cannot read its secret, or if the limits of the provider are too low. The provider must send to 50 recipients and send 4 MiB or more. A send gives 413 `content_too_large` if the built message is larger than the limit of the provider. The default limit of the SMTP provider (10 MiB) lets a message with 2 MiB of text and 2 MiB of HTML pass, also with the quoted-printable encoding. A lower limit gives 413 for such a message. The lease of the worker must be more than the time limit of the provider plus a margin. A time limit of `0` means the default of 30 seconds.
 

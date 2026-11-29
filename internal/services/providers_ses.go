@@ -10,6 +10,7 @@ import (
 	"github.com/techorionai/constellation-platform-go/retention"
 	"github.com/techorionai/constellation-platform-go/secrets"
 
+	"github.com/techorionai/constellation-email/internal/adapters/s3content"
 	sesadapter "github.com/techorionai/constellation-email/internal/adapters/ses"
 	"github.com/techorionai/constellation-email/internal/adapters/sesnotify"
 	snsadapter "github.com/techorionai/constellation-email/internal/adapters/sns"
@@ -58,6 +59,7 @@ func sesProblems(cfg config.Config) []error {
 		field, rule, _ := strings.Cut(p, ": ")
 		errs = append(errs, fmt.Errorf("%sSES__SNS__%s: %s", config.Prefix, field, rule))
 	}
+	errs = append(errs, sesInboundProblems(cfg)...)
 	// A signed notification passes the age check until MaxAge plus the future skew
 	// has passed. The purge runs on an interval, so it can delete an ID up to one
 	// interval after the end of its period. The table of the IDs must keep each ID
@@ -111,9 +113,54 @@ func buildSES(ctx context.Context, cfg config.Config, sec *secrets.Service, o op
 	}
 	// The SNS adapter checks the envelope. The SES notification adapter decodes
 	// the payload. The composition root joins them.
-	decoder, err := snsadapter.New(snsConfig(cfg), sesnotify.New(), append([]snsadapter.Option{snsadapter.WithLogger(o.log)}, snsOpts...)...)
+	decoder, err := snsadapter.New(snsConfig(cfg), sesnotify.New(sesnotify.WithInbound(cfg.SES.Inbound.S3Bucket, cfg.SES.Inbound.S3Prefix), sesnotify.WithInboundEnabled(cfg.Inbound.Enabled)), append([]snsadapter.Option{snsadapter.WithLogger(o.log)}, snsOpts...)...)
 	if err != nil {
 		return built{}, err
 	}
-	return built{sender: sender, decoder: decoder}, nil
+	b := built{sender: sender, decoder: decoder}
+	if cfg.SES.Inbound.S3Bucket != "" {
+		b.content, err = s3content.New(ctx, s3Config(cfg, c))
+		if err != nil {
+			return built{}, err
+		}
+	}
+	return b, nil
+}
+
+// s3Config makes the config of the S3 adapter. It uses the credentials and the
+// insecure rule of the SES config. It has its own endpoint, because the SES
+// endpoint is not an S3 endpoint (decision D23). c has the secret access key.
+func s3Config(cfg config.Config, c sesadapter.Config) s3content.Config {
+	i := cfg.SES.Inbound
+	region := i.S3Region
+	if region == "" {
+		region = cfg.SES.Region
+	}
+	return s3content.Config{
+		Bucket: i.S3Bucket, Prefix: i.S3Prefix, Region: region, AccessKeyID: c.AccessKeyID, SecretAccessKey: c.SecretAccessKey,
+		Endpoint: i.S3Endpoint, AllowInsecure: c.AllowInsecure, Timeout: i.S3Timeout,
+	}
+}
+
+// sesInboundProblems checks the S3 settings of SES receiving. A start with no
+// bucket has no stored form, and the fetcher is nil. The check of the timeout
+// against the process timeout runs also with no bucket (decision D15).
+func sesInboundProblems(cfg config.Config) []error {
+	var errs []error
+	if cfg.SES.Inbound.S3Bucket != "" {
+		for _, p := range s3Config(cfg, sesConfig(cfg)).Problems() {
+			// The insecure flag is a setting of the SES section. The other fields are
+			// settings of the inbound section.
+			name := config.Prefix + "SES__INBOUND__" + p.Field
+			if p.Field == s3content.FieldAllowInsecure {
+				name = config.Prefix + "SES__ALLOW_INSECURE"
+			}
+			errs = append(errs, fmt.Errorf("%s: %s", name, p.Rule))
+		}
+	}
+	if t := cfg.SES.Inbound.S3Timeout; t > 0 && t >= cfg.Inbound.ProcessTimeout {
+		errs = append(errs, fmt.Errorf("%sSES__INBOUND__S3_TIMEOUT: must be less than %sINBOUND__PROCESS_TIMEOUT (%s)",
+			config.Prefix, config.Prefix, cfg.Inbound.ProcessTimeout))
+	}
+	return errs
 }

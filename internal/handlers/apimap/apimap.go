@@ -8,6 +8,7 @@ import (
 
 	"github.com/techorionai/constellation-email/internal/domain"
 	"github.com/techorionai/constellation-email/internal/handlers/http/gen"
+	"github.com/techorionai/constellation-email/internal/ports/inbound"
 )
 
 func parseID(kind, id string) (uuid.UUID, error) {
@@ -90,4 +91,93 @@ func Message(m domain.Message) (gen.Message, error) {
 		out.TemplateKey = &key
 	}
 	return out, nil
+}
+
+func mailboxes(in []domain.InboundMailbox) *[]gen.InboundAddress {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]gen.InboundAddress, 0, len(in))
+	for _, m := range in {
+		a := gen.InboundAddress{Address: m.Address}
+		if m.Name != "" {
+			name := m.Name
+			a.Name = &name
+		}
+		out = append(out, a)
+	}
+	return &out
+}
+
+func textPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func verdicts(v domain.Verdicts) gen.InboundVerdicts {
+	v = v.Normalize()
+	return gen.InboundVerdicts{
+		Spam: gen.InboundVerdict(v.Spam), Virus: gen.InboundVerdict(v.Virus), Spf: gen.InboundVerdict(v.SPF),
+		Dkim: gen.InboundVerdict(v.DKIM), Dmarc: gen.InboundVerdict(v.DMARC),
+	}
+}
+
+// InboundMessage maps a stored inbound message to the type of the contract.
+func InboundMessage(m inbound.Message) (gen.InboundMessage, error) {
+	id, err := parseID("inbound message", m.ID)
+	if err != nil {
+		return gen.InboundMessage{}, err
+	}
+	p := m.Parsed
+	recipients := make([]gen.EmailAddress, 0, len(m.Recipients))
+	for _, a := range m.Recipients {
+		recipients = append(recipients, string(a))
+	}
+	atts := make([]gen.InboundAttachment, 0, len(p.Attachments))
+	for _, a := range p.Attachments {
+		item := gen.InboundAttachment{
+			ContentType: a.ContentType, Index: int32(a.Index), Inline: a.Inline, SizeBytes: a.SizeBytes, //nolint:gosec // The index is a maximum of 199.
+			ContentId: textPtr(a.ContentID), Filename: textPtr(a.Filename),
+		}
+		atts = append(atts, item)
+	}
+	from := []gen.InboundAddress{}
+	if f := mailboxes(p.From); f != nil {
+		from = *f
+	}
+	out := gen.InboundMessage{
+		Attachments: atts, AutoSubmitted: p.AutoSubmitted, From: from, HtmlTruncated: p.HTMLTruncated, Id: id,
+		ReceivedAt: m.ReceivedAt, Recipients: recipients, SizeBytes: m.SizeBytes, TextTruncated: p.TextTruncated,
+		Verdicts: verdicts(m.Verdicts), Cc: mailboxes(p.Cc), To: mailboxes(p.To), ReplyTo: mailboxes(p.ReplyTo),
+		Sender: mailboxes(p.Sender), Subject: textPtr(p.Subject), InReplyTo: textPtr(p.InReplyTo),
+		MessageIdHeader: textPtr(p.MessageID), Date: p.Date,
+	}
+	if p.HasText {
+		t := p.Text
+		out.Text = &t
+	}
+	if p.HasHTML {
+		h := p.HTML
+		out.Html = &h
+	}
+	if len(p.References) > 0 {
+		refs := append([]string(nil), p.References...)
+		out.References = &refs
+	}
+	return out, nil
+}
+
+// InboundSummary maps an item of the list to the type of the contract.
+func InboundSummary(s inbound.Summary) (gen.InboundMessageSummary, error) {
+	id, err := parseID("inbound message", s.ID)
+	if err != nil {
+		return gen.InboundMessageSummary{}, err
+	}
+	return gen.InboundMessageSummary{
+		AttachmentCount: int32(s.AttachmentCount), AutoSubmitted: s.AutoSubmitted, Id: id, IsReply: s.IsReply, //nolint:gosec // At most 200.
+		ReceivedAt: s.ReceivedAt, RecipientCount: int32(s.RecipientCount), SizeBytes: s.SizeBytes, //nolint:gosec // At most 100.
+		Verdicts: verdicts(s.Verdicts),
+	}, nil
 }

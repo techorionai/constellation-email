@@ -21,6 +21,10 @@ The contract is `api/openapi/Constellation.Email.openapi.yaml`. This page gives 
 | `Messages_send` | `POST /v1/messages` | `email:message:send` |
 | `Messages_list` | `GET /v1/messages` | `email:message:read` |
 | `Messages_get` | `GET /v1/messages/{id}` | `email:message:read` |
+| `InboundMessages_list` | `GET /v1/inbound-messages` | `email:inbound:read` |
+| `InboundMessages_get` | `GET /v1/inbound-messages/{id}` | `email:inbound:read` |
+| `InboundMessages_getRaw` | `GET /v1/inbound-messages/{id}/raw` | `email:inbound:read` |
+| `InboundMessages_getAttachment` | `GET /v1/inbound-messages/{id}/attachments/{index}` | `email:inbound:read` |
 | `ProviderNotifications_receive` | `POST /v1/provider-notifications/{provider}` | None. The provider has no token |
 
 No operation returns 501. The service checks the token and the scope first. Then it checks the body and runs the operation. See the section "Messages".
@@ -47,7 +51,8 @@ The source of the limit is the client address. If `EMAIL_HTTP__TRUSTED_PROXIES` 
 | ---- | ----------- |
 | `sender` | `email:message:send`, `email:message:read`, `email:template:read` |
 | `viewer` | `email:message:read`, `email:message:read_all`, `email:template:read`, `email:sender:read`, `email:suppression:read` |
-| `admin` | All 9 permissions |
+| `inbound_reader` | `email:inbound:read` |
+| `admin` | All 10 permissions |
 
 The permission `email:message:read_all` lets a caller read the messages of all apps. The roles `viewer` and `admin` have it. The role `sender` does not.
 
@@ -157,3 +162,16 @@ A message stays `sent` or `partially_sent` after the send. A delivery notificati
 ## Paging
 
 The 4 list operations use an opaque page token. The token has the operation, the filters, and the position. A token of more than 512 characters, a token that was changed, a token of another operation, and a token with other filters give 400 `invalid_page_token`. `pageSize` is 1 to 200. The default is 50.
+
+## Inbound messages
+
+The scope `email:inbound:read` gives access to the inbound mail of all senders. The role `inbound_reader` has this scope. The role `admin` has it too. A principal with the scope reads all inbound messages. The messages have no app.
+
+- Only a message with the state `available` is visible. `list` does not show a message that is `pending` or `failed`. `get`, `getRaw`, and `getAttachment` give 404 `inbound_message_not_found` for such a message.
+- `list` has the filters `receivedFrom` (included) and `receivedTo` (not included). A `receivedFrom` that is not before `receivedTo` gives 400 `invalid_parameter`. The order is `receivedAt` descending, then `id` descending. A page token of another operation, or with other filters, gives 400 `invalid_page_token`.
+- `get` gives `text` and `html` as UTF-8. Each part has a maximum of 2 MiB. If the service cut a part, `textTruncated` or `htmlTruncated` is true, and the full part is in the raw message. `html` is content from an unknown sender. A consumer must sanitize it before it shows it. `from` is a list of mailboxes. It is empty if the message has no valid `From` mailbox. The service drops a mailbox with an address that has a control character, a format character (for example U+202E), a line or paragraph separator, or a space. It parses each address of a header on its own, so one bad address does not delete the other addresses. A consumer must not trust `from` if `verdicts.dmarc` is not `pass`.
+- The download operations send `Cache-Control: no-store`, `Pragma: no-cache`, `X-Content-Type-Options: nosniff`, and `Content-Disposition: attachment`. `getRaw` has the type `message/rfc822` and the file name `<id>.eml`. `getAttachment` has the type `application/octet-stream` and the RFC 8187 form `filename*=UTF-8''<percent-encoded name>`. The declared type of the sender is only in `InboundAttachment.contentType`.
+- The file name of an attachment has the safe form. The service deletes all text up to the last slash or backslash, each control character, format character, line separator, and paragraph separator, and each of the characters `"`, `:`, `<`, `>`, `|`, `?`, and `*` (they have a meaning in a Windows path). It removes leading dots and trailing dots and spaces. The name is `attachment-<index>` if no text remains, if the name is only dots, or if the base name is a reserved device name (for example `CON`, `NUL`, or `COM1`). `get` and the header of `getAttachment` have the same name. A part with no file name has no `filename` in `get`.
+- An attachment index from 0 to 199 that the message does not have gives 404 `attachment_not_found`. An index out of this range gives 400 `invalid_parameter`. The service parses the raw message again for each `getAttachment` call. `EMAIL_INBOUND__ATTACHMENT_CONCURRENCY` limits the reads at the same time. `getAttachment` and `getRaw` take a slot before they read the raw bytes, and a request waits for a slot until its context ends (then 503 `unavailable`). A body with a base64 or quoted-printable encoding that is not valid gives the size of the decoded bytes in `get`, and `getAttachment` gives 500 and no partial bytes. A `getAttachment` call for a missing attachment writes the audit result `not_found`.
+- The virus verdict: if `verdicts.virus` is not `pass`, the consumer treats the content as not scanned. The values `gray`, `none`, and `unavailable` mean that no scan result is available. A consumer must not offer an attachment download and must not render links or images with no warning. The service gives no event and no read for a message with the virus verdict `fail`.
+- Each read operation writes one audit entry (see [Events and audit](events-and-audit.md)). If the entry cannot be written, the operation gives 503 `unavailable` and no content.

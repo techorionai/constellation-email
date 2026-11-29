@@ -340,6 +340,141 @@
       },
       "description": "Recipients marked a message as unwanted.",
       "type": "email.message.complained"
+    },
+    {
+      "dataSchema": {
+        "$defs": {
+          "EventResourceId": {
+            "description": "A UUID in lowercase text form. The pattern is RE2 syntax.",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "InboundVerdict": {
+            "anyOf": [
+              {
+                "const": "pass",
+                "type": "string"
+              },
+              {
+                "const": "fail",
+                "type": "string"
+              },
+              {
+                "const": "gray",
+                "type": "string"
+              },
+              {
+                "const": "none",
+                "type": "string"
+              },
+              {
+                "const": "unavailable",
+                "type": "string"
+              }
+            ],
+            "description": "Result of one check. `none` means no check. `unavailable` means that the check failed to run."
+          },
+          "InboundVerdicts": {
+            "description": "The results of the checks of an inbound message. A consumer must not trust a `From` address if `dmarc` is not `pass`.",
+            "properties": {
+              "dkim": {
+                "$ref": "#/$defs/InboundVerdict",
+                "description": "Result of the DKIM check."
+              },
+              "dmarc": {
+                "$ref": "#/$defs/InboundVerdict",
+                "description": "Result of the DMARC check."
+              },
+              "spam": {
+                "$ref": "#/$defs/InboundVerdict",
+                "description": "Result of the spam check."
+              },
+              "spf": {
+                "$ref": "#/$defs/InboundVerdict",
+                "description": "Result of the SPF check."
+              },
+              "virus": {
+                "$ref": "#/$defs/InboundVerdict",
+                "description": "Result of the virus check."
+              }
+            },
+            "required": [
+              "spam",
+              "virus",
+              "spf",
+              "dkim",
+              "dmarc"
+            ],
+            "type": "object",
+            "unevaluatedProperties": {
+              "not": {}
+            }
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Data of the event `email.inbound.received`. The service stored and parsed an inbound message.\nThe service publishes the event only for a message that it stored and parsed, and that has no virus verdict `fail`.\nThe data has no address, no subject, no header value, no `Message-ID`, and no content.\nA consumer reads the message with `InboundMessages_get` and the scope `email:inbound:read`.",
+        "properties": {
+          "attachmentCount": {
+            "description": "Number of attachments.",
+            "maximum": 200,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "autoSubmitted": {
+            "description": "True if the header `Auto-Submitted` is present and not `no` (RFC 3834).",
+            "type": "boolean"
+          },
+          "hasHtml": {
+            "description": "True if the message has an HTML part.",
+            "type": "boolean"
+          },
+          "hasText": {
+            "description": "True if the message has a text part.",
+            "type": "boolean"
+          },
+          "inboundMessageId": {
+            "$ref": "#/$defs/EventResourceId",
+            "description": "ID of the inbound message."
+          },
+          "isReply": {
+            "description": "True if the message has `In-Reply-To` or `References`.",
+            "type": "boolean"
+          },
+          "recipientCount": {
+            "description": "Number of envelope recipients.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "sizeBytes": {
+            "description": "Size of the raw message in bytes.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "verdicts": {
+            "$ref": "#/$defs/InboundVerdicts",
+            "description": "The results of the checks."
+          }
+        },
+        "required": [
+          "inboundMessageId",
+          "recipientCount",
+          "sizeBytes",
+          "attachmentCount",
+          "hasText",
+          "hasHtml",
+          "isReply",
+          "autoSubmitted",
+          "verdicts"
+        ],
+        "type": "object",
+        "unevaluatedProperties": {
+          "not": {}
+        }
+      },
+      "description": "The service stored and parsed an inbound message. The service gives no event for a message that it cannot copy or parse, or that has the virus verdict `fail`.",
+      "type": "email.inbound.received"
     }
   ],
   "source": "/email"

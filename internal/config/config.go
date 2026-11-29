@@ -61,6 +61,9 @@ const (
 	// DefaultProviderNotificationRetentionPeriod is the default period of the
 	// IDs of the provider notifications (decision D10).
 	DefaultProviderNotificationRetentionPeriod = 72 * time.Hour
+	// DefaultInboundMessageRetentionPeriod is the default period of the inbound
+	// messages (VISION section 15).
+	DefaultInboundMessageRetentionPeriod = 72 * time.Hour
 )
 
 // HTTP is the config of the public listener.
@@ -92,6 +95,8 @@ type Retention struct {
 	// ProviderNotifications is the job that deletes the IDs of the provider
 	// notifications.
 	ProviderNotifications retention.Config `envPrefix:"PROVIDER_NOTIFICATIONS__"`
+	// InboundMessages is the job that deletes the inbound messages.
+	InboundMessages retention.Config `envPrefix:"INBOUND_MESSAGES__"`
 }
 
 // Audit is the config of the audit entries.
@@ -185,6 +190,7 @@ type Config struct {
 	Provider  string            `env:"PROVIDER,required"`
 	SMTP      SMTP              `envPrefix:"SMTP__"`
 	SES       SES               `envPrefix:"SES__"`
+	Inbound   Inbound           `envPrefix:"INBOUND__"`
 	Secrets   secrets.Config    `envPrefix:"SECRETS__"`
 	Worker    Worker            `envPrefix:"WORKER__"`
 }
@@ -207,12 +213,17 @@ func (c Config) Validate() error {
 	if _, err := c.HTTP.TrustedProxyPrefixes(); err != nil {
 		errs = append(errs, fmt.Errorf("%sHTTP__TRUSTED_PROXIES: %w", Prefix, err))
 	}
-	if need := MinMaxConns + c.Worker.Concurrency; c.Worker.Concurrency >= MinConcurrency && int(c.Database.MaxConns) < need {
-		errs = append(errs, fmt.Errorf("%sDATABASE__MAX_CONNS: must be %d or more (%d plus the number of send workers)", Prefix, need, MinMaxConns))
+	need := MinMaxConns + c.Worker.Concurrency
+	if c.Inbound.Enabled {
+		need += c.Inbound.Concurrency
+	}
+	if c.Worker.Concurrency >= MinConcurrency && int(c.Database.MaxConns) < need {
+		errs = append(errs, fmt.Errorf("%sDATABASE__MAX_CONNS: must be %d or more (%d plus the number of send workers and of inbound processors)", Prefix, need, MinMaxConns))
 	} else if c.Database.MaxConns < MinMaxConns {
 		errs = append(errs, fmt.Errorf("%sDATABASE__MAX_CONNS: must be %d or more", Prefix, MinMaxConns))
 	}
 	errs = append(errs, c.Worker.validate()...)
+	errs = append(errs, c.validateInbound()...)
 	if c.Worker.MaxAge >= MinMaxAge && c.Worker.MaxAge >= c.MessageRetentionPeriod() {
 		errs = append(errs, fmt.Errorf("%sWORKER__MAX_AGE: must be less than %sRETENTION__MESSAGES__PERIOD (%s)", Prefix, Prefix, c.MessageRetentionPeriod()))
 	}
@@ -233,6 +244,7 @@ func (c Config) Validate() error {
 		{"MESSAGES", c.Retention.Messages},
 		{"IDEMPOTENCY_KEYS", c.Retention.IdempotencyKeys},
 		{"PROVIDER_NOTIFICATIONS", c.Retention.ProviderNotifications},
+		{"INBOUND_MESSAGES", c.Retention.InboundMessages},
 	} {
 		if err := j.cfg.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("%sRETENTION__%s__*: %w", Prefix, j.name, err))
@@ -276,6 +288,9 @@ type SES struct {
 	Timeout         time.Duration `env:"TIMEOUT" envDefault:"30s"`
 	MaxMessageBytes int           `env:"MAX_MESSAGE_BYTES" envDefault:"10485760"`
 	SNS             SESSNS        `envPrefix:"SNS__"`
+	// Inbound is the config of the received messages of SES. It is read only when
+	// EMAIL_PROVIDER is ses.
+	Inbound SESInbound `envPrefix:"INBOUND__"`
 }
 
 // SESSNS is the config of the SNS topic of the SES notifications.

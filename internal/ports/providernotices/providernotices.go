@@ -104,6 +104,9 @@ type Notification struct {
 	// Delivery has the delivery events. A notification that the service does not
 	// use has none.
 	Delivery []domain.DeliveryEvent
+	// Inbound has the received messages. A notification that is not about a
+	// received message has none.
+	Inbound []domain.InboundReceipt
 }
 
 // Decoder checks a request of a provider and decodes it. Decode returns

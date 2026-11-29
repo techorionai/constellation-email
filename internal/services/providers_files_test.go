@@ -13,7 +13,7 @@ import (
 // a new provider needs a new adapter, a new provider file, and an entry in the map
 // of providers.go.
 func TestR2_OnlyProviderFilesImportProviderAdapters(t *testing.T) {
-	adapters := []string{"/internal/adapters/ses", "/internal/adapters/sesnotify", "/internal/adapters/sns", "/internal/adapters/smtp"}
+	adapters := []string{"/internal/adapters/ses", "/internal/adapters/sesnotify", "/internal/adapters/sns", "/internal/adapters/smtp", "/internal/adapters/s3content"}
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no files: %v", err)

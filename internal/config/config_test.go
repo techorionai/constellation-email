@@ -127,3 +127,45 @@ func TestMissingEventsURL(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+// U15: the inbound settings. A bad value gives an error that names the variable.
+func TestU15_InboundConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"message size of 41 MiB", map[string]string{"EMAIL_INBOUND__MAX_MESSAGE_BYTES": "42991616"}, "EMAIL_INBOUND__MAX_MESSAGE_BYTES"},
+		{"message size of 512 KiB", map[string]string{"EMAIL_INBOUND__MAX_MESSAGE_BYTES": "524288"}, "EMAIL_INBOUND__MAX_MESSAGE_BYTES"},
+		{"max age equal to the retention period", map[string]string{
+			"EMAIL_INBOUND__MAX_AGE": "24h", "EMAIL_RETENTION__INBOUND_MESSAGES__PERIOD": "24h",
+		}, "EMAIL_INBOUND__MAX_AGE"},
+		{"concurrency of 9", map[string]string{"EMAIL_INBOUND__CONCURRENCY": "9"}, "EMAIL_INBOUND__CONCURRENCY"},
+		{"a pool that is too small with inbound on", map[string]string{
+			"EMAIL_INBOUND__ENABLED": "true", "EMAIL_INBOUND__CONCURRENCY": "8", "EMAIL_DATABASE__MAX_CONNS": "20",
+		}, "EMAIL_DATABASE__MAX_CONNS"},
+		{"process timeout of 10 s", map[string]string{"EMAIL_INBOUND__PROCESS_TIMEOUT": "10s"}, "EMAIL_INBOUND__PROCESS_TIMEOUT"},
+		{"attachment concurrency of 17", map[string]string{"EMAIL_INBOUND__ATTACHMENT_CONCURRENCY": "17"}, "EMAIL_INBOUND__ATTACHMENT_CONCURRENCY"},
+		{"max age of 72 hours", map[string]string{"EMAIL_INBOUND__MAX_AGE": "72h"}, "EMAIL_INBOUND__MAX_AGE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequired(t)
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			_, err := config.Load()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want the variable %s", err, tc.want)
+			}
+		})
+	}
+	setRequired(t)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Inbound.Enabled || cfg.Inbound.MaxMessageBytes != 40<<20 || cfg.Inbound.MaxAge != 24*time.Hour ||
+		cfg.InboundMessageRetentionPeriod() != 72*time.Hour || cfg.SES.Inbound.S3Timeout != 60*time.Second {
+		t.Fatalf("defaults = %+v, retention = %s", cfg.Inbound, cfg.InboundMessageRetentionPeriod())
+	}
+}
