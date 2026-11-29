@@ -114,4 +114,43 @@ func TestU11_RecordInboundReceipt(t *testing.T) {
 	}
 }
 
+// R5 (decision D22): the received time is the receipt time of the provider, with
+// the arrival time of the notice as the maximum. A zero receipt time gives the
+// arrival time. A late redelivery keeps the receipt time.
+func TestReceivedTimeRule(t *testing.T) {
+	arrival := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		receipt time.Time
+		want    time.Time
+	}{
+		{"receipt before the arrival", arrival.Add(-3 * time.Hour), arrival.Add(-3 * time.Hour)},
+		{"receipt after the arrival", arrival.Add(time.Hour), arrival},
+		{"zero receipt", time.Time{}, arrival},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, dec, in, _, _ := inboundFixture(t, true)
+			r := receipt("n-1", "m-1")
+			r.ReceivedAt = tc.receipt
+			dec.note, dec.err = providernotices.Notification{Inbound: []domain.InboundReceipt{r}}, nil
+			if err := h.Execute(context.Background(), commands.RecordProviderNotification{
+				ProviderKey: "ses", Source: "203.0.113.7", Raw: providernotices.Raw{ReceivedAt: arrival},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ids := in.IDs()
+			if len(ids) != 1 {
+				t.Fatalf("rows = %d", len(ids))
+			}
+			c, err := in.Claim(context.Background(), arrival.Add(time.Hour), time.Minute, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !c.ReceivedAt.Equal(tc.want) {
+				t.Errorf("received at = %s, want %s", c.ReceivedAt, tc.want)
+			}
+		})
+	}
+}
+
 var _ inbound.Store = (*memadapter.Inbound)(nil)

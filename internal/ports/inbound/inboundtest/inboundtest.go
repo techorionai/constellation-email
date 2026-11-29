@@ -1,6 +1,6 @@
 // Package inboundtest is the contract test suite of the store port
 // inbound.Store. Each adapter calls Run in its tests with a Harness. The cases
-// are S1 to S8 of the plan.
+// are S1 to S8 of the plan and S9 (the limit of the attempts).
 package inboundtest
 
 import (
@@ -39,6 +39,9 @@ var seq atomic.Int64
 
 func newID() string { return fmt.Sprintf("00000000-0000-7000-8000-%012d", seq.Add(1)) }
 
+// maxTries is the limit of the attempts that the suite gives to Claim.
+const maxTries = 10
+
 const rawText = "Subject: x\r\n\r\nbody"
 
 func newReceipt(msgID string, at time.Time) domain.InboundReceipt {
@@ -71,7 +74,7 @@ func result() inbound.Result {
 
 func claim(t *testing.T, s inbound.Store, now time.Time, lease time.Duration) inbound.Claim {
 	t.Helper()
-	c, err := s.Claim(context.Background(), now, lease)
+	c, err := s.Claim(context.Background(), now, lease, maxTries)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -88,7 +91,7 @@ func makeAvailable(t *testing.T, s inbound.Store, msgID string, at time.Time) st
 	return id
 }
 
-// Run runs the cases S1 to S8.
+// Run runs the cases S1 to S9.
 func Run(t *testing.T, h Harness) {
 	t.Helper()
 	ctx := context.Background()
@@ -103,7 +106,7 @@ func Run(t *testing.T, h Harness) {
 			t.Fatalf("second insert: ok = %v, error = %v, want false and no error", ok, err)
 		}
 		claim(t, s, t0, time.Minute)
-		if _, err := s.Claim(ctx, t0, time.Minute); !errors.Is(err, inbound.ErrNoWork) {
+		if _, err := s.Claim(ctx, t0, time.Minute, maxTries); !errors.Is(err, inbound.ErrNoWork) {
 			t.Fatalf("second claim: %v, want ErrNoWork (one row)", err)
 		}
 	})
@@ -119,7 +122,7 @@ func Run(t *testing.T, h Harness) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				c, err := s.Claim(ctx, t0, time.Minute)
+				c, err := s.Claim(ctx, t0, time.Minute, maxTries)
 				if err != nil {
 					errs <- err
 					return
@@ -150,7 +153,7 @@ func Run(t *testing.T, h Harness) {
 	t.Run("claim_not_due", func(t *testing.T) {
 		s := h.New(t)
 		insert(t, s, "future-1", t0.Add(time.Hour))
-		if _, err := s.Claim(ctx, t0, time.Minute); !errors.Is(err, inbound.ErrNoWork) {
+		if _, err := s.Claim(ctx, t0, time.Minute, maxTries); !errors.Is(err, inbound.ErrNoWork) {
 			t.Fatalf("claim: %v, want ErrNoWork", err)
 		}
 	})
@@ -298,6 +301,35 @@ func Run(t *testing.T, h Harness) {
 		raw, err := s.Raw(ctx, okID)
 		if err != nil || string(raw) != rawText {
 			t.Fatalf("raw: %q, %v", raw, err)
+		}
+	})
+
+	// S9: claim_stops_at_the_attempt_limit
+	t.Run("claim_stops_at_the_attempt_limit", func(t *testing.T) {
+		s := h.New(t)
+		id := insert(t, s, "limit-1", t0)
+		// Each claim ends with no result, like a process that stops. The lease
+		// ends and the row is due again.
+		at := t0
+		for i := 1; i <= 3; i++ {
+			c, err := s.Claim(ctx, at, time.Minute, 3)
+			if err != nil || c.Attempts != i {
+				t.Fatalf("claim %d: attempts = %d, error = %v", i, c.Attempts, err)
+			}
+			at = at.Add(2 * time.Minute)
+		}
+		if _, err := s.Claim(ctx, at, time.Minute, 3); !errors.Is(err, inbound.ErrNoWork) {
+			t.Fatalf("claim after the limit: %v, want ErrNoWork", err)
+		}
+		row, ok := h.Row(t, s, id)
+		if !ok || row.State != domain.InboundFailed || row.FailureCode != domain.InboundFetchFailed || row.HasRaw || row.Attempts != 3 {
+			t.Fatalf("row = %+v, ok = %v, want failed with fetch_failed, 3 attempts, and no raw bytes", row, ok)
+		}
+		// The failed row does not stop the claim of the next row.
+		insert(t, s, "limit-2", at)
+		next, err := s.Claim(ctx, at, time.Minute, 3)
+		if err != nil || next.ID == id {
+			t.Fatalf("claim of the next row: %+v, %v", next, err)
 		}
 	})
 }

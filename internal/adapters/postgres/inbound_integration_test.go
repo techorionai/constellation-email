@@ -29,7 +29,7 @@ func applyFile(t *testing.T, pool *pgxpool.Pool, name string) {
 }
 
 // I2: migration 0004 on a database that has the data of v0.2.0, and the contract
-// suite of the store port with the PostgreSQL adapter. The old rows stay. S1 to S8
+// suite of the store port with the PostgreSQL adapter. The old rows stay. S1 to S9
 // pass.
 func TestI2_InboundStoreContractSuite(t *testing.T) {
 	ctx := context.Background()

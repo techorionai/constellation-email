@@ -26,6 +26,8 @@ const Provider = "ses"
 type Decoder struct {
 	bucket string
 	prefix string
+	// inboundOff is true when the service has inbound email turned off.
+	inboundOff bool
 }
 
 var _ providernotices.PayloadDecoder = Decoder{}
@@ -39,6 +41,14 @@ type Option func(*Decoder)
 // each notice with a stored message.
 func WithInbound(bucket, prefix string) Option {
 	return func(d *Decoder) { d.bucket, d.prefix = bucket, prefix }
+}
+
+// WithInboundEnabled tells the decoder whether the service has inbound email
+// turned on. With false, a notice with a stored message gives no receipt and no
+// error, as with any other action that the service does not use. The default is
+// true.
+func WithInboundEnabled(enabled bool) Option {
+	return func(d *Decoder) { d.inboundOff = !enabled }
 }
 
 // New makes a decoder.

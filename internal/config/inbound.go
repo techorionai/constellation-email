@@ -54,8 +54,11 @@ type SESInbound struct {
 	// S3Prefix is the start of each object key of the S3 action.
 	S3Prefix string `env:"S3_PREFIX"`
 	// S3Region is the region of the bucket. An empty value means EMAIL_SES__REGION.
-	S3Region  string        `env:"S3_REGION"`
-	S3Timeout time.Duration `env:"S3_TIMEOUT" envDefault:"60s"`
+	S3Region string `env:"S3_REGION"`
+	// S3Endpoint is for emulators. It is only for S3. It is not the SES endpoint.
+	// It must be https unless EMAIL_SES__ALLOW_INSECURE is true.
+	S3Endpoint string        `env:"S3_ENDPOINT"`
+	S3Timeout  time.Duration `env:"S3_TIMEOUT" envDefault:"60s"`
 }
 
 // InboundMessageRetentionPeriod returns the period of the retention job of the

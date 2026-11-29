@@ -114,7 +114,7 @@ func TestProblems(t *testing.T) {
 	if ps := (Config{Bucket: "b", Region: "r", Timeout: time.Second}).Problems(); len(ps) != 1 || ps[0].Field != "S3_TIMEOUT" {
 		t.Errorf("problems = %+v", ps)
 	}
-	if ps := (Config{Bucket: "b", Region: "r", Endpoint: "http://localhost:1"}).Problems(); len(ps) != 1 || ps[0].Field != "ALLOW_INSECURE" {
+	if ps := (Config{Bucket: "b", Region: "r", Endpoint: "http://localhost:1"}).Problems(); len(ps) != 1 || ps[0].Field != FieldAllowInsecure {
 		t.Errorf("problems = %+v", ps)
 	}
 	if ps := (Config{Bucket: "b", Region: "r"}).Problems(); len(ps) != 0 {

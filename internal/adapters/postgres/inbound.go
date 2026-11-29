@@ -109,13 +109,23 @@ func (r *Inbound) Insert(ctx context.Context, n inbound.New) (bool, error) {
 // Claim takes one due row with one statement. The row lock is held only inside
 // the statement, so no connection stays in a transaction while the processor
 // reads the content.
-func (r *Inbound) Claim(ctx context.Context, now time.Time, lease time.Duration) (inbound.Claim, error) {
+func (r *Inbound) Claim(ctx context.Context, now time.Time, lease time.Duration, maxAttempts int) (inbound.Claim, error) {
 	var (
 		c                    inbound.Claim
 		refText              *string
 		recipients, verdicts []byte
 		id                   uuid.UUID
 	)
+	if maxAttempts > 0 {
+		// A due row with no attempts left is a row that stopped the process in each
+		// attempt. It fails here and does not come back.
+		if _, err := clientpg.Conn(ctx, r.pool).Exec(ctx, `
+			UPDATE inbound_messages SET state = 'failed', failure_code = $3, raw = NULL
+			WHERE state = 'pending' AND next_attempt_at <= $1 AND attempts >= $2`,
+			micro(now), maxAttempts, domain.InboundFetchFailed); err != nil {
+			return inbound.Claim{}, wrap("fail inbound messages with no attempts left", inbound.ErrUnavailable, err)
+		}
+	}
 	err := clientpg.Conn(ctx, r.pool).QueryRow(ctx, `
 		UPDATE inbound_messages SET attempts = attempts + 1, next_attempt_at = $2
 		WHERE id = (SELECT id FROM inbound_messages WHERE state = 'pending' AND next_attempt_at <= $1

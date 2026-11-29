@@ -411,10 +411,11 @@ func splitAddr(addr string, m *Mailpit) (string, int, error) {
 var errNoSMTP = errors.New("testserver: the Env has no Mailpit and the test gave no SMTP address")
 
 // WithInbound turns on inbound email. A non-empty bucket sets the S3 store of the
-// SES provider. The tests use it with WithSES.
-func WithInbound(bucket, prefix string) Option {
+// SES provider, with the S3 endpoint of the emulator. The tests use it with
+// WithSES.
+func WithInbound(bucket, prefix, s3Endpoint string) Option {
 	return WithConfigure(func(c *config.Config) {
 		c.Inbound.Enabled = true
-		c.SES.Inbound.S3Bucket, c.SES.Inbound.S3Prefix = bucket, prefix
+		c.SES.Inbound.S3Bucket, c.SES.Inbound.S3Prefix, c.SES.Inbound.S3Endpoint = bucket, prefix, s3Endpoint
 	})
 }

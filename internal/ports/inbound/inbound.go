@@ -99,8 +99,12 @@ type Store interface {
 	Insert(ctx context.Context, n New) (bool, error)
 	// Claim takes one pending row that is due at now. It adds 1 to the attempts
 	// and moves the next attempt to now plus lease. It returns ErrNoWork if no
-	// row is due. Two callers never get the same row.
-	Claim(ctx context.Context, now time.Time, lease time.Duration) (Claim, error)
+	// row is due. Two callers never get the same row. A due row that has maxAttempts
+	// attempts or more gets the state failed with the code fetch_failed and no raw
+	// bytes, and the call takes the next due row. So a message that stops the
+	// process in each attempt does not come back with no limit. A maxAttempts of 0
+	// or less means no limit.
+	Claim(ctx context.Context, now time.Time, lease time.Duration, maxAttempts int) (Claim, error)
 	// Store sets the state available and writes the parsed form. It changes the
 	// row only if the state is pending and the attempts of the row are the
 	// attempts of the claim. It returns false if it changed no row.

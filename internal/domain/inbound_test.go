@@ -271,16 +271,16 @@ caf=C3=A9
 --m--
 `)
 	lim := domain.DefaultInboundLimits()
-	data, name, err := domain.InboundAttachment([]byte(raw), 0, lim)
+	data, name, err := domain.InboundAttachment([]byte(raw), 0, lim, nil)
 	if err != nil || string(data) != "first" || name != "a.bin" {
 		t.Fatalf("index 0: %q %q %v", data, name, err)
 	}
-	data, name, err = domain.InboundAttachment([]byte(raw), 1, lim)
+	data, name, err = domain.InboundAttachment([]byte(raw), 1, lim, nil)
 	if err != nil || strings.TrimSpace(string(data)) != "café" || name != "b.txt" {
 		t.Fatalf("index 1: %q %q %v", data, name, err)
 	}
 	for _, i := range []int{2, 199, -1} {
-		if _, _, err := domain.InboundAttachment([]byte(raw), i, lim); !errors.Is(err, domain.ErrAttachmentNotFound) {
+		if _, _, err := domain.InboundAttachment([]byte(raw), i, lim, nil); !errors.Is(err, domain.ErrAttachmentNotFound) {
 			t.Errorf("index %d: error = %v, want ErrAttachmentNotFound", i, err)
 		}
 	}
@@ -402,7 +402,7 @@ func FuzzParseInbound(f *testing.F) {
 			t.Fatalf("attachments = %d", len(m.Attachments))
 		}
 		for _, a := range m.Attachments {
-			if _, _, err := domain.InboundAttachment(raw, a.Index, domain.DefaultInboundLimits()); err != nil {
+			if _, _, err := domain.InboundAttachment(raw, a.Index, domain.DefaultInboundLimits(), nil); err != nil {
 				t.Fatalf("attachment %d: %v", a.Index, err)
 			}
 		}

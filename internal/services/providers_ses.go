@@ -113,7 +113,7 @@ func buildSES(ctx context.Context, cfg config.Config, sec *secrets.Service, o op
 	}
 	// The SNS adapter checks the envelope. The SES notification adapter decodes
 	// the payload. The composition root joins them.
-	decoder, err := snsadapter.New(snsConfig(cfg), sesnotify.New(sesnotify.WithInbound(cfg.SES.Inbound.S3Bucket, cfg.SES.Inbound.S3Prefix)), append([]snsadapter.Option{snsadapter.WithLogger(o.log)}, snsOpts...)...)
+	decoder, err := snsadapter.New(snsConfig(cfg), sesnotify.New(sesnotify.WithInbound(cfg.SES.Inbound.S3Bucket, cfg.SES.Inbound.S3Prefix), sesnotify.WithInboundEnabled(cfg.Inbound.Enabled)), append([]snsadapter.Option{snsadapter.WithLogger(o.log)}, snsOpts...)...)
 	if err != nil {
 		return built{}, err
 	}
@@ -127,8 +127,9 @@ func buildSES(ctx context.Context, cfg config.Config, sec *secrets.Service, o op
 	return b, nil
 }
 
-// s3Config makes the config of the S3 adapter. It uses the credentials, the
-// endpoint, and the insecure rule of the SES config. c has the secret access key.
+// s3Config makes the config of the S3 adapter. It uses the credentials and the
+// insecure rule of the SES config. It has its own endpoint, because the SES
+// endpoint is not an S3 endpoint (decision D23). c has the secret access key.
 func s3Config(cfg config.Config, c sesadapter.Config) s3content.Config {
 	i := cfg.SES.Inbound
 	region := i.S3Region
@@ -137,19 +138,25 @@ func s3Config(cfg config.Config, c sesadapter.Config) s3content.Config {
 	}
 	return s3content.Config{
 		Bucket: i.S3Bucket, Prefix: i.S3Prefix, Region: region, AccessKeyID: c.AccessKeyID, SecretAccessKey: c.SecretAccessKey,
-		Endpoint: c.Endpoint, AllowInsecure: c.AllowInsecure, Timeout: i.S3Timeout,
+		Endpoint: i.S3Endpoint, AllowInsecure: c.AllowInsecure, Timeout: i.S3Timeout,
 	}
 }
 
 // sesInboundProblems checks the S3 settings of SES receiving. A start with no
-// bucket has no stored form, and the fetcher is nil.
+// bucket has no stored form, and the fetcher is nil. The check of the timeout
+// against the process timeout runs also with no bucket (decision D15).
 func sesInboundProblems(cfg config.Config) []error {
-	if cfg.SES.Inbound.S3Bucket == "" {
-		return nil
-	}
 	var errs []error
-	for _, p := range s3Config(cfg, sesConfig(cfg)).Problems() {
-		errs = append(errs, fmt.Errorf("%sSES__INBOUND__%s: %s", config.Prefix, p.Field, p.Rule))
+	if cfg.SES.Inbound.S3Bucket != "" {
+		for _, p := range s3Config(cfg, sesConfig(cfg)).Problems() {
+			// The insecure flag is a setting of the SES section. The other fields are
+			// settings of the inbound section.
+			name := config.Prefix + "SES__INBOUND__" + p.Field
+			if p.Field == s3content.FieldAllowInsecure {
+				name = config.Prefix + "SES__ALLOW_INSECURE"
+			}
+			errs = append(errs, fmt.Errorf("%s: %s", name, p.Rule))
+		}
 	}
 	if t := cfg.SES.Inbound.S3Timeout; t > 0 && t >= cfg.Inbound.ProcessTimeout {
 		errs = append(errs, fmt.Errorf("%sSES__INBOUND__S3_TIMEOUT: must be less than %sINBOUND__PROCESS_TIMEOUT (%s)",

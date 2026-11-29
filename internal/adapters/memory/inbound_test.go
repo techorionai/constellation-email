@@ -10,7 +10,7 @@ import (
 	"github.com/techorionai/constellation-email/internal/ports/inboundcontent/inboundcontenttest"
 )
 
-// U18: the contract suite of the store port with the memory adapter. S1 to S8
+// U18: the contract suite of the store port with the memory adapter. S1 to S9
 // pass.
 func TestU18_StoreContractSuite(t *testing.T) {
 	inboundtest.Run(t, inboundtest.Harness{

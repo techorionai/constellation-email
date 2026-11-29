@@ -464,11 +464,11 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	if err != nil {
 		return nil, err
 	}
-	getInboundRaw, err := queries.NewGetInboundRaw(inboundReader)
+	getInboundRaw, err := queries.NewGetInboundRaw(inboundReader, cfg.Inbound.AttachmentConcurrency)
 	if err != nil {
 		return nil, err
 	}
-	getInboundAttachment, err := queries.NewGetInboundAttachment(inboundReader, domain.DefaultInboundLimits(), cfg.Inbound.AttachmentConcurrency)
+	getInboundAttachment, err := queries.NewGetInboundAttachment(inboundReader, domain.DefaultInboundLimits(), cfg.Inbound.AttachmentConcurrency, charsetsadapter.New().Reader)
 	if err != nil {
 		return nil, err
 	}

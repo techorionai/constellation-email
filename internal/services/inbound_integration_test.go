@@ -90,7 +90,7 @@ func startInbound(t *testing.T, opts ...testserver.Option) *inboundService {
 		t.Fatalf("make the bucket: %v", err)
 	}
 	pub := snstest.New(t)
-	srv := sendReady(t, append([]testserver.Option{testserver.WithSES(ms.Endpoint(), pub), testserver.WithInbound(bucket, objectPrefix)}, opts...)...)
+	srv := sendReady(t, append([]testserver.Option{testserver.WithSES(ms.Endpoint(), pub), testserver.WithInbound(bucket, objectPrefix, ms.Endpoint())}, opts...)...)
 	return &inboundService{sesService: &sesService{srv: srv, sns: pub}, bucket: bucket, s3: client}
 }
 
@@ -302,7 +302,7 @@ func TestInboundI7_Duplicates(t *testing.T) {
 func TestInboundI8_TwoInstances(t *testing.T) {
 	events, _ := readers(t)
 	s := startInbound(t)
-	other := started(t, testserver.WithSES(miniStack(t).Endpoint(), s.sns), testserver.WithInbound(s.bucket, objectPrefix), testserver.WithDB(s.srv.DB))
+	other := started(t, testserver.WithSES(miniStack(t).Endpoint(), s.sns), testserver.WithInbound(s.bucket, objectPrefix, miniStack(t).Endpoint()), testserver.WithDB(s.srv.DB))
 	_ = other
 	var wg sync.WaitGroup
 	for i := range 20 {

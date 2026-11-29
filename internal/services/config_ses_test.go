@@ -126,6 +126,18 @@ func TestU16_SESInboundConfig(t *testing.T) {
 		{"S3 timeout of 300 s with a process timeout of 5 min", map[string]string{
 			"EMAIL_SES__INBOUND__S3_BUCKET": "bkt", "EMAIL_SES__INBOUND__S3_TIMEOUT": "300s", "EMAIL_INBOUND__PROCESS_TIMEOUT": "5m",
 		}, "EMAIL_SES__INBOUND__S3_TIMEOUT"},
+		// R3: the check of the timeout runs also with no bucket (decision D15).
+		{"S3 timeout of 300 s with no bucket", map[string]string{
+			"EMAIL_SES__INBOUND__S3_TIMEOUT": "300s", "EMAIL_INBOUND__PROCESS_TIMEOUT": "5m",
+		}, "EMAIL_SES__INBOUND__S3_TIMEOUT"},
+		// R13: each error names the real variable.
+		{"S3 endpoint with http and no allow flag", map[string]string{
+			"EMAIL_SES__INBOUND__S3_BUCKET": "bkt", "EMAIL_SES__INBOUND__S3_ENDPOINT": "http://localhost:4566",
+		}, "EMAIL_SES__ALLOW_INSECURE"},
+		{"S3 endpoint that is not a URL", map[string]string{
+			"EMAIL_SES__INBOUND__S3_BUCKET": "bkt", "EMAIL_SES__INBOUND__S3_ENDPOINT": "localhost",
+		}, "EMAIL_SES__INBOUND__S3_ENDPOINT"},
+		{"no S3 region", map[string]string{"EMAIL_SES__INBOUND__S3_BUCKET": "bkt", "EMAIL_SES__REGION": ""}, "EMAIL_SES__INBOUND__S3_REGION"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setSES(t)
@@ -144,6 +156,18 @@ func TestU16_SESInboundConfig(t *testing.T) {
 		t.Setenv("EMAIL_DATABASE__MAX_CONNS", "20")
 		if err := loadAndValidate(); err != nil {
 			t.Fatalf("a start with no bucket must be valid: %v", err)
+		}
+	})
+	// R10: the SES endpoint is not an S3 endpoint. A bad SES endpoint names its own
+	// variable. A good S3 endpoint with an https SES endpoint is valid.
+	t.Run("S3 endpoint is own setting", func(t *testing.T) {
+		setSES(t)
+		t.Setenv("EMAIL_SES__INBOUND__S3_BUCKET", "bkt")
+		t.Setenv("EMAIL_SES__ALLOW_INSECURE", "true")
+		t.Setenv("EMAIL_SES__ENDPOINT", "https://email.us-east-1.amazonaws.com")
+		t.Setenv("EMAIL_SES__INBOUND__S3_ENDPOINT", "http://localhost:4566")
+		if err := loadAndValidate(); err != nil {
+			t.Fatal(err)
 		}
 	})
 	t.Run("ses with a bucket", func(t *testing.T) {

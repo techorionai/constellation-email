@@ -83,19 +83,38 @@ func notFoundInbound() error {
 	return apperrors.NewNotFound(CodeInboundMessageNotFound, "The inbound message does not exist.")
 }
 
-// read reads a value and writes the audit entry. A missing message gives an
-// entry with the result not_found and a 404 error.
+// readThenAudit writes the audit entry for a read that is complete. A missing
+// message gives an entry with the result not_found and a 404 error.
 func (r InboundReader) readThenAudit(ctx context.Context, op, id string, err error) error {
-	switch {
-	case errors.Is(err, inbound.ErrNotFound):
+	if err != nil {
+		return r.readFailed(ctx, op, id, err)
+	}
+	return r.auditRead(ctx, op, id, true)
+}
+
+// readFailed maps the error of a read of the store. A missing message gives an
+// entry with the result not_found and a 404 error.
+func (r InboundReader) readFailed(ctx context.Context, op, id string, err error) error {
+	if errors.Is(err, inbound.ErrNotFound) {
 		if aerr := r.auditRead(ctx, op, id, false); aerr != nil {
 			return aerr
 		}
 		return notFoundInbound()
-	case err != nil:
-		return mapInboundError(err)
 	}
-	return r.auditRead(ctx, op, id, true)
+	return mapInboundError(err)
+}
+
+// acquire waits for a free slot of the semaphore until the context ends. The
+// semaphore limits the raw messages in memory (up to 40 MiB each). A request takes
+// a slot before it reads the raw bytes. It returns the function that frees the
+// slot, or a 503 error if the context ends.
+func acquire(ctx context.Context, slots chan struct{}) (func(), error) {
+	select {
+	case slots <- struct{}{}:
+		return func() { <-slots }, nil
+	case <-ctx.Done():
+		return nil, apperrors.NewUnavailable()
+	}
 }
 
 func mapInboundError(err error) error {
@@ -134,19 +153,33 @@ func (h *GetInboundMessageHandler) Execute(ctx context.Context, q GetInboundMess
 // GetInboundRaw reads the raw bytes of one inbound message.
 type GetInboundRaw struct{ ID string }
 
-// GetInboundRawHandler runs GetInboundRaw.
-type GetInboundRawHandler struct{ r InboundReader }
+// GetInboundRawHandler runs GetInboundRaw. A semaphore limits the number of raw
+// messages that the handler reads at the same time.
+type GetInboundRawHandler struct {
+	r     InboundReader
+	slots chan struct{}
+}
 
-// NewGetInboundRaw makes the handler.
-func NewGetInboundRaw(r InboundReader) (*GetInboundRawHandler, error) {
+// NewGetInboundRaw makes the handler. concurrency is the size of the semaphore.
+func NewGetInboundRaw(r InboundReader, concurrency int) (*GetInboundRawHandler, error) {
 	if err := r.check(); err != nil {
 		return nil, err
 	}
-	return &GetInboundRawHandler{r: r}, nil
+	if concurrency < 1 {
+		return nil, fmt.Errorf("make the raw query: the concurrency must be 1 or more")
+	}
+	return &GetInboundRawHandler{r: r, slots: make(chan struct{}, concurrency)}, nil
 }
 
-// Execute returns the raw bytes, or a 404 error.
+// Execute returns the raw bytes, or a 404 error. A request waits for a free slot
+// until its context ends, and then it gives a 503 error. The read of the raw bytes
+// starts after the request has a slot.
 func (h *GetInboundRawHandler) Execute(ctx context.Context, q GetInboundRaw) ([]byte, error) {
+	release, err := acquire(ctx, h.slots)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	raw, err := h.r.Store.Raw(ctx, q.ID)
 	if err := h.r.readThenAudit(ctx, OpInboundGetRaw, q.ID, err); err != nil {
 		return nil, err
@@ -171,49 +204,58 @@ type InboundAttachmentResult struct {
 // GetInboundAttachmentHandler runs GetInboundAttachment. A semaphore limits the
 // number of parses at the same time (decision D13).
 type GetInboundAttachmentHandler struct {
-	r      InboundReader
-	limits domain.InboundLimits
-	slots  chan struct{}
+	r        InboundReader
+	limits   domain.InboundLimits
+	charsets domain.CharsetReader
+	slots    chan struct{}
 }
 
 // NewGetInboundAttachment makes the handler. concurrency is the size of the
-// semaphore.
-func NewGetInboundAttachment(r InboundReader, limits domain.InboundLimits, concurrency int) (*GetInboundAttachmentHandler, error) {
+// semaphore. charsets decodes the character sets of a file name. It must be the
+// function that the processor uses, so that the name of the download is the name
+// of the parsed message. It can be nil.
+func NewGetInboundAttachment(r InboundReader, limits domain.InboundLimits, concurrency int, charsets domain.CharsetReader) (*GetInboundAttachmentHandler, error) {
 	if err := r.check(); err != nil {
 		return nil, err
 	}
 	if concurrency < 1 {
 		return nil, fmt.Errorf("make the attachment query: the concurrency must be 1 or more")
 	}
-	return &GetInboundAttachmentHandler{r: r, limits: limits, slots: make(chan struct{}, concurrency)}, nil
+	return &GetInboundAttachmentHandler{r: r, limits: limits, charsets: charsets, slots: make(chan struct{}, concurrency)}, nil
 }
 
 // Execute parses the raw message again and returns the attachment. An index
 // out of the range 0 to 199 gives a 400 error with the code invalid_parameter. An
 // index that the message does not have gives a 404 error with the code
-// attachment_not_found. A request waits for a free slot until
-// its context ends. Then it gives a 503 error.
+// attachment_not_found. A request waits for a free slot until its context ends.
+// Then it gives a 503 error. The read of the raw bytes starts after the request has
+// a slot. The audit entry comes after the parse. A parse error that is not a
+// missing attachment gives an internal error, and the request writes no entry.
 func (h *GetInboundAttachmentHandler) Execute(ctx context.Context, q GetInboundAttachment) (InboundAttachmentResult, error) {
 	if q.Index < 0 || q.Index > MaxAttachmentIndex {
 		return InboundAttachmentResult{}, apperrors.NewBadRequest(CodeInvalidParameter, "The index is not valid.")
 	}
-	raw, err := h.r.Store.Raw(ctx, q.ID)
-	if err := h.r.readThenAudit(ctx, OpInboundGetAttachment, q.ID, err); err != nil {
+	release, err := acquire(ctx, h.slots)
+	if err != nil {
 		return InboundAttachmentResult{}, err
 	}
-	notFound := apperrors.NewNotFound(CodeAttachmentNotFound, "The attachment does not exist.")
-	select {
-	case h.slots <- struct{}{}:
-		defer func() { <-h.slots }()
-	case <-ctx.Done():
-		return InboundAttachmentResult{}, apperrors.NewUnavailable()
+	defer release()
+	raw, err := h.r.Store.Raw(ctx, q.ID)
+	if err != nil {
+		return InboundAttachmentResult{}, h.r.readFailed(ctx, OpInboundGetAttachment, q.ID, err)
 	}
-	data, name, err := domain.InboundAttachment(raw, q.Index, h.limits)
+	data, name, err := domain.InboundAttachment(raw, q.Index, h.limits, h.charsets)
 	switch {
 	case errors.Is(err, domain.ErrAttachmentNotFound):
-		return InboundAttachmentResult{}, notFound
+		if aerr := h.r.auditRead(ctx, OpInboundGetAttachment, q.ID, false); aerr != nil {
+			return InboundAttachmentResult{}, aerr
+		}
+		return InboundAttachmentResult{}, apperrors.NewNotFound(CodeAttachmentNotFound, "The attachment does not exist.")
 	case err != nil:
-		return InboundAttachmentResult{}, notFound
+		return InboundAttachmentResult{}, fmt.Errorf("read the attachment of an inbound message: %w", err)
+	}
+	if err := h.r.auditRead(ctx, OpInboundGetAttachment, q.ID, true); err != nil {
+		return InboundAttachmentResult{}, err
 	}
 	if name == "" {
 		name = fmt.Sprintf("attachment-%d", q.Index)

@@ -41,11 +41,11 @@ const (
 
 // Reasons of the errors of a received message. They go to the logs only.
 const (
-	reasonContent      = "ses_content"
-	reasonRecipients   = "ses_recipients"
-	reasonClientSide   = "ses_client_side_encryption"
-	reasonNotConfigued = "ses_s3_not_configured"
-	reasonLocation     = "ses_s3_location"
+	reasonContent       = "ses_content"
+	reasonRecipients    = "ses_recipients"
+	reasonClientSide    = "ses_client_side_encryption"
+	reasonNotConfigured = "ses_s3_not_configured"
+	reasonLocation      = "ses_s3_location"
 )
 
 // verdictOf maps an SES check result to the verdict of the domain. A missing
@@ -81,11 +81,16 @@ func (d Decoder) decodeReceived(m message, id string, receivedAt time.Time) (pro
 		}
 		content.Raw = raw
 	case actionStored:
+		if d.inboundOff {
+			// Inbound email is off. The service keeps the behavior of v0.2.0: it
+			// does not use the notice, and the route answers 204 (decision D8).
+			return providernotices.Notification{}, nil
+		}
 		if r.Action.KMSKeyARN != "" {
 			return providernotices.Notification{}, providernotices.Malformed(reasonClientSide)
 		}
 		if d.bucket == "" {
-			return providernotices.Notification{}, providernotices.Refused(reasonNotConfigued)
+			return providernotices.Notification{}, providernotices.Refused(reasonNotConfigured)
 		}
 		if r.Action.BucketName != d.bucket || r.Action.ObjectKey == "" || !strings.HasPrefix(r.Action.ObjectKey, d.prefix) {
 			return providernotices.Notification{}, providernotices.Refused(reasonLocation)

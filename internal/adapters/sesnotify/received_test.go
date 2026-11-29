@@ -128,3 +128,21 @@ func TestU8a_SourceRule(t *testing.T) {
 		t.Errorf("configured location: %+v, %v", n, err)
 	}
 }
+
+// R2: with inbound off, an S3 action gives no receipt and no error, also with no
+// bucket and with another location. The route then answers 204 (decision D8).
+func TestInboundOffKeepsV020(t *testing.T) {
+	for name, d := range map[string]sesnotify.Decoder{
+		"no_bucket":      sesnotify.New(sesnotify.WithInboundEnabled(false)),
+		"other_location": sesnotify.New(sesnotify.WithInbound("bkt", "mail/"), sesnotify.WithInboundEnabled(false)),
+	} {
+		n, err := decode(t, d, receivedJSON(`"type":"S3","bucketName":"other","objectKey":"private/m-1"`, "", []string{"a@example.test"}, ""))
+		if err != nil || len(n.Inbound) != 0 {
+			t.Errorf("%s: result = %+v, %v, want no receipt and no error", name, n, err)
+		}
+	}
+	on := sesnotify.New(sesnotify.WithInboundEnabled(true))
+	if _, err := decode(t, on, receivedJSON(`"type":"S3","bucketName":"bkt","objectKey":"mail/m-1"`, "", []string{"a@example.test"}, "")); !errors.Is(err, providernotices.ErrRefused) {
+		t.Errorf("inbound on with no bucket: error = %v, want ErrRefused", err)
+	}
+}

@@ -63,14 +63,24 @@ type Config struct {
 	AccessKeyID     string
 	SecretAccessKey string
 	// Endpoint is for emulators. It must be https unless AllowInsecure is true.
+	// It is the S3 endpoint only.
 	Endpoint      string
 	AllowInsecure bool
 	// Timeout is the time limit of one read. It defaults to 60 seconds.
 	Timeout time.Duration
 }
 
-// Problem is one wrong value of the config. Field is the name of the field of the
-// environment variable.
+// Names of the fields in a Problem. The caller maps them to the names of its
+// settings. FieldAllowInsecure is the flag that permits a http endpoint.
+const (
+	FieldBucket        = "S3_BUCKET"
+	FieldRegion        = "S3_REGION"
+	FieldTimeout       = "S3_TIMEOUT"
+	FieldEndpoint      = "S3_ENDPOINT"
+	FieldAllowInsecure = "ALLOW_INSECURE"
+)
+
+// Problem is one wrong value of the config. Field is one of the Field constants.
 type Problem struct {
 	Field string
 	Rule  string
@@ -84,21 +94,21 @@ func (c Config) Problems() []Problem {
 	var out []Problem
 	add := func(field, rule string) { out = append(out, Problem{Field: field, Rule: rule}) }
 	if strings.TrimSpace(c.Bucket) == "" {
-		add("S3_BUCKET", "is required")
+		add(FieldBucket, "is required")
 	}
 	if strings.TrimSpace(c.Region) == "" {
-		add("S3_REGION", "is required")
+		add(FieldRegion, "is required")
 	}
 	if c.Timeout < MinTimeout || c.Timeout > MaxTimeout {
-		add("S3_TIMEOUT", fmt.Sprintf("must be from %s to %s", MinTimeout, MaxTimeout))
+		add(FieldTimeout, fmt.Sprintf("must be from %s to %s", MinTimeout, MaxTimeout))
 	}
 	if c.Endpoint != "" {
 		u, err := url.Parse(c.Endpoint)
 		switch {
 		case err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http"):
-			add("ENDPOINT", "must be a URL with the scheme https")
+			add(FieldEndpoint, "must be a URL with the scheme https, or with the scheme http and the allow flag")
 		case u.Scheme == "http" && !c.AllowInsecure:
-			add("ALLOW_INSECURE", "must be true when ENDPOINT has the scheme http")
+			add(FieldAllowInsecure, "must be true when the S3 endpoint has the scheme http")
 		}
 	}
 	return out

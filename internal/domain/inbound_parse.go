@@ -23,6 +23,11 @@ var ErrInboundUnreadable = errors.New("the inbound message is not readable")
 // index.
 var ErrAttachmentNotFound = errors.New("the attachment does not exist")
 
+// ErrAttachmentCorrupt means that the attachment exists, but its transfer
+// encoding (base64 or quoted-printable) is not valid. The parser gives no partial
+// bytes.
+var ErrAttachmentCorrupt = errors.New("the attachment has a body that is not valid")
+
 // InboundLimits are the limits of the parser. They stop a MIME bomb.
 type InboundLimits struct {
 	// MaxHeaderBytes is the largest header block.
@@ -100,19 +105,25 @@ func idText(s string) string {
 }
 
 // validMailboxAddress tells whether s is a valid EmailAddress of the contract:
-// 3 to 254 characters, no space, and no control character.
+// 3 to 254 characters, no space, and no control character. It also refuses a
+// character of the classes Cf, Zl, and Zp, and each other space. A character such
+// as U+202E can reverse the text of an address in a user interface.
 func validMailboxAddress(s string) bool {
 	n := utf8.RuneCountInString(s)
 	if n < 3 || n > MaxAddressLength || !utf8.ValidString(s) {
 		return false
 	}
 	for _, r := range s {
-		if r <= 0x20 || r == 0x7F {
+		if r <= 0x20 || r == 0x7F || !isHeaderTextRune(r) || unicode.IsSpace(r) {
 			return false
 		}
 	}
 	return true
 }
+
+// unsafeNameChars are the characters that SafeAttachmentName deletes from a file
+// name, in addition to the control and format characters.
+const unsafeNameChars = `":<>|?*`
 
 var reservedDeviceNames = func() map[string]bool {
 	m := map[string]bool{"con": true, "prn": true, "aux": true, "nul": true}
@@ -125,7 +136,9 @@ var reservedDeviceNames = func() map[string]bool {
 
 // SafeAttachmentName returns the safe form of a file name that a stranger gave.
 // It deletes all text up to the last slash or backslash, each character of the
-// classes Cc, Cf, Zl, and Zp, and each double quote. It removes leading dots and
+// classes Cc, Cf, Zl, and Zp, and each of the characters " : < > | ? and *. The
+// colon and the other characters have a meaning in a Windows path (a drive, an
+// alternate data stream, or a wildcard). It removes leading dots and
 // trailing dots and spaces, and cuts the result at 255 characters. The result is
 // attachment-<index> if no text remains, if the name is only dots, or if the
 // base name is a reserved device name.
@@ -136,7 +149,7 @@ func SafeAttachmentName(name string, index int) string {
 		name = name[i+1:]
 	}
 	name = strings.Map(func(r rune) rune {
-		if r == '"' || !isHeaderTextRune(r) {
+		if strings.ContainsRune(unsafeNameChars, r) || !isHeaderTextRune(r) {
 			return -1
 		}
 		return r
@@ -202,6 +215,9 @@ type parser struct {
 	found []byte
 	ok    bool
 	name  string
+	// corrupt is true if the wanted attachment has a body that the transfer
+	// decoder cannot read.
+	corrupt bool
 }
 
 func newParser(lim InboundLimits, charsets CharsetReader) *parser {
@@ -224,21 +240,64 @@ func (p *parser) mailboxes(values []string) []InboundMailbox {
 		return nil
 	}
 	ap := mail.AddressParser{WordDecoder: p.dec}
-	list, err := ap.ParseList(strings.Join(values, ", "))
-	if err != nil {
-		return nil
-	}
 	var out []InboundMailbox
-	for _, a := range list {
-		if !validMailboxAddress(a.Address) {
-			continue
+	for _, v := range values {
+		list, err := ap.ParseList(v)
+		if err != nil {
+			// One bad address must not delete the others (decision D10). Read each
+			// address of the value on its own.
+			list = nil
+			for _, part := range splitAddressList(v) {
+				if l, err := ap.ParseList(part); err == nil {
+					list = append(list, l...)
+				}
+			}
 		}
-		out = append(out, InboundMailbox{Address: a.Address, Name: headerText(a.Name)})
-		if len(out) >= p.lim.MaxAddresses {
-			break
+		for _, a := range list {
+			if !validMailboxAddress(a.Address) {
+				continue
+			}
+			out = append(out, InboundMailbox{Address: a.Address, Name: headerText(a.Name)})
+			if len(out) >= p.lim.MaxAddresses {
+				return out
+			}
 		}
 	}
 	return out
+}
+
+// splitAddressList splits an address header value at the commas that are not in a
+// quoted string, a comment, or an angle bracket address.
+func splitAddressList(s string) []string {
+	var out []string
+	var quoted, escaped bool
+	var comment, angle, start int
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case escaped:
+			escaped = false
+		case c == '\\' && (quoted || comment > 0):
+			escaped = true
+		case quoted:
+			quoted = c != '"'
+		case c == '"' && comment == 0:
+			quoted = true
+		case c == '(':
+			comment++
+		case c == ')' && comment > 0:
+			comment--
+		case comment > 0:
+		case c == '<':
+			angle++
+		case c == '>' && angle > 0:
+			angle--
+		case c == ',' && angle == 0:
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, s[start:])
 }
 
 // ParseInbound parses a raw RFC 5322 message. It returns ErrInboundUnreadable
@@ -256,18 +315,24 @@ func ParseInbound(raw []byte, lim InboundLimits, charsets CharsetReader) (Inboun
 
 // InboundAttachment returns the decoded bytes and the safe file name of the
 // attachment with the index. It returns ErrAttachmentNotFound if the message has
-// no such attachment. The file name is empty if the part has no name.
-func InboundAttachment(raw []byte, index int, lim InboundLimits) ([]byte, string, error) {
+// no such attachment, and ErrAttachmentCorrupt if the body of the attachment is
+// not valid base64 or quoted-printable text. The file name is empty if the part
+// has no name. Use the same charsets as ParseInbound, so that the file name is the
+// name in the parsed message.
+func InboundAttachment(raw []byte, index int, lim InboundLimits, charsets CharsetReader) ([]byte, string, error) {
 	if index < 0 {
 		return nil, "", ErrAttachmentNotFound
 	}
-	p := newParser(lim, nil)
+	p := newParser(lim, charsets)
 	p.want = index
 	if err := p.run(raw); err != nil {
 		return nil, "", err
 	}
 	if !p.ok {
 		return nil, "", ErrAttachmentNotFound
+	}
+	if p.corrupt {
+		return nil, "", ErrAttachmentCorrupt
 	}
 	return p.found, p.name, nil
 }
@@ -314,10 +379,15 @@ func (p *parser) run(raw []byte) error {
 
 // walk reads one part. A multipart part gives its children.
 func (p *parser) walk(h textproto.MIMEHeader, body io.Reader, depth int) {
-	if depth > p.lim.MaxDepth || p.parts >= p.lim.MaxParts {
+	// Each part counts, also a part below the depth limit. The loop of the parent
+	// part then stops after MaxParts parts.
+	if p.parts >= p.lim.MaxParts {
 		return
 	}
 	p.parts++
+	if depth > p.lim.MaxDepth {
+		return
+	}
 	ctype := h.Get("Content-Type")
 	mt, params, err := mime.ParseMediaType(ctype)
 	if ctype == "" {
@@ -379,9 +449,13 @@ func (p *parser) leaf(h textproto.MIMEHeader, mt string, ctParams map[string]str
 	}
 	info.Inline = strings.EqualFold(disp, "inline") && contentID != ""
 	r := transferDecode(h.Get("Content-Transfer-Encoding"), body)
+	// A body that the decoder cannot read gives the size of the bytes that it
+	// decoded. The download of such an attachment gives an error, not a partial
+	// file.
 	if p.want == index {
 		data, _ := io.ReadAll(r)
 		p.found, p.name, p.ok = data, info.Filename, true
+		p.corrupt = r.decodeFailed()
 		info.SizeBytes = int64(len(data))
 	} else {
 		n, _ := io.Copy(io.Discard, r)
@@ -393,7 +467,7 @@ func (p *parser) leaf(h textproto.MIMEHeader, mt string, ctParams map[string]str
 // readText reads a text part as UTF-8 up to the limit. Invalid bytes give
 // U+FFFD. An unknown charset gives UTF-8.
 func (p *parser) readText(h textproto.MIMEHeader, params map[string]string, body io.Reader) (string, bool) {
-	r := transferDecode(h.Get("Content-Transfer-Encoding"), body)
+	var r io.Reader = transferDecode(h.Get("Content-Transfer-Encoding"), body)
 	cs := strings.ToLower(strings.TrimSpace(params["charset"]))
 	switch cs {
 	case "", "utf-8", "utf8", "us-ascii", "ascii":
@@ -411,15 +485,51 @@ func (p *parser) readText(h textproto.MIMEHeader, params map[string]string, body
 }
 
 // transferDecode decodes the content transfer encoding of a part.
-func transferDecode(cte string, r io.Reader) io.Reader {
+func transferDecode(cte string, r io.Reader) *decodedBody {
+	d := &decodedBody{src: &trackedReader{r: r}}
 	switch strings.ToLower(strings.TrimSpace(cte)) {
 	case "base64":
-		return base64.NewDecoder(base64.StdEncoding, &whitespaceStripper{r: r})
+		d.r = base64.NewDecoder(base64.StdEncoding, &whitespaceStripper{r: d.src})
 	case "quoted-printable":
-		return quotedprintable.NewReader(r)
+		d.r = quotedprintable.NewReader(d.src)
+	default:
+		d.r = d.src
 	}
-	return r
+	return d
 }
+
+// trackedReader remembers if the source of a body gave an error.
+type trackedReader struct {
+	r   io.Reader
+	err error
+}
+
+func (t *trackedReader) Read(b []byte) (int, error) {
+	n, err := t.r.Read(b)
+	if err != nil && err != io.EOF && t.err == nil {
+		t.err = err
+	}
+	return n, err
+}
+
+// decodedBody is the decoded body of a part. It tells whether a read ended with
+// an error of the decoder, and not with an error of the source of the bytes (for
+// example a message that stops in the middle of a part).
+type decodedBody struct {
+	r      io.Reader
+	src    *trackedReader
+	failed bool
+}
+
+func (d *decodedBody) Read(b []byte) (int, error) {
+	n, err := d.r.Read(b)
+	if err != nil && err != io.EOF && d.src.err == nil {
+		d.failed = true
+	}
+	return n, err
+}
+
+func (d *decodedBody) decodeFailed() bool { return d.failed }
 
 // whitespaceStripper removes the white space of a base64 body.
 type whitespaceStripper struct{ r io.Reader }

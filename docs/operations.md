@@ -51,7 +51,7 @@ The processor reads the table `inbound_messages` each `EMAIL_INBOUND__POLL_INTER
 
 | Failure code | Meaning | What to do |
 | ------------ | ------- | ---------- |
-| `fetch_failed` | The processor could not read the content for `EMAIL_INBOUND__MAX_ATTEMPTS` attempts or for `EMAIL_INBOUND__MAX_AGE` | Check the IAM policy (`s3:GetObject`), the bucket name, and the network. The log has the reason code (`access_denied`, `no_bucket`, `throttled`, `timeout`) |
+| `fetch_failed` | The processor did not finish the message in `EMAIL_INBOUND__MAX_ATTEMPTS` attempts or in `EMAIL_INBOUND__MAX_AGE`. The cause is a content read that fails, or a process that stops during the parse | Check the IAM policy (`s3:GetObject`), the bucket name, and the network. The log has the reason code (`access_denied`, `no_bucket`, `throttled`, `timeout`) |
 | `content_not_found` | The object does not exist | Check the S3 lifecycle rule and the object key prefix |
 | `too_large` | The message is larger than `EMAIL_INBOUND__MAX_MESSAGE_BYTES` | Raise the limit, or ignore the message |
 | `content_refused` | The reference is not permitted, or the provider has no stored form | Set `EMAIL_SES__INBOUND__S3_BUCKET` and `EMAIL_SES__INBOUND__S3_PREFIX` |

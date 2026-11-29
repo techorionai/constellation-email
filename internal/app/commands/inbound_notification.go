@@ -43,8 +43,7 @@ func (h *RecordProviderNotificationHandler) applyInbound(ctx context.Context, pr
 		if err != nil {
 			return fmt.Errorf("make the ID of the inbound message: %w", err)
 		}
-		// The time of the message is the time that the service got the notice.
-		r.ReceivedAt = timestampOf(receivedAt, now)
+		r.ReceivedAt = receiveTime(r.ReceivedAt, receivedAt, now)
 		added, err := h.d.Inbound.Insert(ctx, portinbound.New{ID: id, Receipt: r, Now: now})
 		if err != nil {
 			return err
@@ -66,6 +65,19 @@ func (h *RecordProviderNotificationHandler) applyInbound(ctx context.Context, pr
 		h.d.Tx.AfterCommit(ctx, func(context.Context) { h.d.NotifyInbound() })
 	}
 	return nil
+}
+
+// receiveTime returns the received time of a message (decision D22). It is the
+// receipt time that the provider gave. The arrival time of the notice is the
+// maximum, so a receipt time in the future does not move the clock of the max age.
+// A zero receipt time gives the arrival time. A late redelivery of a notice keeps
+// the receipt time.
+func receiveTime(receipt, arrival, now time.Time) time.Time {
+	at := receipt
+	if at.IsZero() || at.After(arrival) {
+		at = arrival
+	}
+	return timestampOf(at, now)
 }
 
 // timestampOf returns the time that the database keeps for the notice time, or

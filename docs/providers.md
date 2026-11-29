@@ -104,7 +104,7 @@ The SES adapter uses the SES API v2 operation `SendEmail` with raw content. The 
 | `EMAIL_SES__CONFIGURATION_SET` | empty | Optional. Event publishing needs it |
 | `EMAIL_SES__ACCESS_KEY_ID` | empty | An empty value uses the default AWS chain: environment, container role, or instance role. A role is the best practice, and it has no secret |
 | `EMAIL_SES__SECRET_ACCESS_KEY_SECRET` | `ses/secret-access-key` | The name of the secret with the secret access key. The service reads it only if `ACCESS_KEY_ID` is set |
-| `EMAIL_SES__ENDPOINT` | empty | For an emulator. It must be `https` unless `ALLOW_INSECURE=true` |
+| `EMAIL_SES__ENDPOINT` | empty | The SES endpoint, for an emulator. It must be `https` unless `ALLOW_INSECURE=true`. It is not used for S3 (see `EMAIL_SES__INBOUND__S3_ENDPOINT`) |
 | `EMAIL_SES__ALLOW_INSECURE` | `false` | Permits an `http` endpoint |
 | `EMAIL_SES__TIMEOUT` | `30s` | 1 s to 120 s. The limit of one send |
 | `EMAIL_SES__MAX_MESSAGE_BYTES` | `10485760` | 4 MiB to 28 MiB |
@@ -187,9 +187,10 @@ Inbound email is off by default. Set `EMAIL_INBOUND__ENABLED=true` to store rece
 | `EMAIL_SES__INBOUND__S3_BUCKET` | empty | The bucket of the S3 action. An empty value means that the service has no stored form. It then refuses a notice with a stored message with 403 `notification_refused` |
 | `EMAIL_SES__INBOUND__S3_PREFIX` | empty | The start of each object key of the S3 action |
 | `EMAIL_SES__INBOUND__S3_REGION` | `EMAIL_SES__REGION` | The region of the bucket |
+| `EMAIL_SES__INBOUND__S3_ENDPOINT` | empty | The S3 endpoint, for an emulator. It must be `https` unless `EMAIL_SES__ALLOW_INSECURE=true`. It is not the SES endpoint: `EMAIL_SES__ENDPOINT` is for SES only, and the S3 client does not use it |
 | `EMAIL_SES__INBOUND__S3_TIMEOUT` | `60s` | 5 s to 300 s. It must be less than `EMAIL_INBOUND__PROCESS_TIMEOUT` |
 
-The service reads these variables only if `EMAIL_PROVIDER=ses`. The S3 client uses the credentials, the endpoint, and the insecure rule of the SES settings.
+The service reads these variables only if `EMAIL_PROVIDER=ses`. The S3 client uses the credentials and the insecure rule (`EMAIL_SES__ALLOW_INSECURE`) of the SES settings. It has its own endpoint setting. With no `EMAIL_SES__INBOUND__S3_ENDPOINT`, the client uses the AWS S3 endpoint of the region.
 
 Set up SES receiving:
 

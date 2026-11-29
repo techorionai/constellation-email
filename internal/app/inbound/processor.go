@@ -185,7 +185,7 @@ func (p *Processor) now() time.Time { return p.d.Now().UTC().Truncate(time.Micro
 // due. A failure of the row does not give an error: the row gets a state.
 func (p *Processor) ProcessOne(ctx context.Context) (bool, error) {
 	now := p.now()
-	c, err := p.d.Store.Claim(ctx, now, p.d.ProcessTimeout+leaseMargin)
+	c, err := p.d.Store.Claim(ctx, now, p.d.ProcessTimeout+leaseMargin, p.d.MaxAttempts)
 	if errors.Is(err, portinbound.ErrNoWork) {
 		return false, nil
 	}
@@ -212,22 +212,36 @@ func (p *Processor) fail(ctx context.Context, c portinbound.Claim, code string) 
 	}
 }
 
-// retry moves the next attempt, or sets the state failed after the limits.
+// retry is for a read of the content that failed. It moves the next attempt, or
+// sets the state failed after the limits.
 func (p *Processor) retry(ctx context.Context, c portinbound.Claim, reason string) {
-	now := p.now()
-	if c.Attempts >= p.d.MaxAttempts || now.Sub(c.ReceivedAt) >= p.d.MaxAge {
+	if c.Attempts >= p.d.MaxAttempts || p.now().Sub(c.ReceivedAt) >= p.d.MaxAge {
 		p.fail(ctx, c, domain.InboundFetchFailed)
 		return
 	}
+	p.postpone(ctx, c, reason)
+}
+
+// postpone moves the next attempt of the row. It logs and counts a retry only if
+// the store moved the attempt. If the store cannot move it, the lease of the claim
+// ends and the row comes back. The claim of the store sets the state failed when
+// the attempts reach the limit.
+func (p *Processor) postpone(ctx context.Context, c portinbound.Claim, reason string) {
 	ctx = p.resultContext(ctx)
-	at := now.Add(p.d.Policy.Backoff(c.Attempts, p.d.Rand))
-	if _, err := p.d.Store.Defer(ctx, c, at); err != nil {
-		// The lease of the claim ends, and the row comes back.
+	at := p.now().Add(p.d.Policy.Backoff(c.Attempts, p.d.Rand))
+	moved, err := p.d.Store.Defer(ctx, c, at)
+	switch {
+	case err != nil:
 		p.d.Log.ErrorContext(ctx, "the inbound processor cannot move the next attempt", "inbound_message_id", c.ID)
+		p.count(ctx, "error")
+	case !moved:
+		// Another instance has the row. This result is not used.
+		p.count(ctx, "discarded")
+	default:
+		p.d.Log.WarnContext(ctx, "an inbound message waits for a new attempt", "inbound_message_id", c.ID, "provider", c.Provider,
+			"attempt", c.Attempts, "reason", reason)
+		p.count(ctx, "retry")
 	}
-	p.d.Log.WarnContext(ctx, "an inbound message waits for a new attempt", "inbound_message_id", c.ID, "provider", c.Provider,
-		"attempt", c.Attempts, "reason", reason)
-	p.count(ctx, "retry")
 }
 
 func (p *Processor) resultContext(ctx context.Context) context.Context {
@@ -322,7 +336,9 @@ func (p *Processor) store(ctx context.Context, c portinbound.Claim, raw []byte, 
 	}, transaction.Name("store_inbound_message"))
 	switch {
 	case err != nil:
-		p.retry(ctx, c, "store_error")
+		// A store error is not a fault of the content, so it never sets the state
+		// failed here. The next attempt comes after the backoff.
+		p.postpone(ctx, c, "store_error")
 	case !stored:
 		// Another instance has the row. This result is not used.
 		p.count(ctx, "discarded")

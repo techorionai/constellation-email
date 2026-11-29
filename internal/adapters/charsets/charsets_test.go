@@ -7,6 +7,7 @@ import (
 
 	"github.com/techorionai/constellation-email/internal/adapters/charsets"
 	portcharsets "github.com/techorionai/constellation-email/internal/ports/charsets"
+	"github.com/techorionai/constellation-email/internal/ports/charsets/charsetstest"
 )
 
 // U10: the adapter through the port.
@@ -31,4 +32,12 @@ func TestU10_Charsets(t *testing.T) {
 	if _, err := d.Reader("x-no-such-charset", strings.NewReader("a")); err == nil {
 		t.Error("an unknown charset gave no error")
 	}
+}
+
+// R1: the contract suite of the port.
+func TestCharsetsContract(t *testing.T) {
+	charsetstest.Run(t, charsetstest.Harness{
+		Decoder: charsets.New(),
+		Aliases: []charsetstest.Alias{{Name: "latin1", Canonical: "windows-1252"}, {Name: "ascii", Canonical: "us-ascii"}},
+	})
 }

@@ -52,7 +52,7 @@ func (f *inboundFixture) add(t *testing.T, raw string, at time.Time, finish func
 	if err != nil || !ok {
 		t.Fatalf("insert: %v %v", ok, err)
 	}
-	c, err := f.store.Claim(context.Background(), at, time.Minute)
+	c, err := f.store.Claim(context.Background(), at, time.Minute, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,11 +88,11 @@ func newInboundFixture(t *testing.T, failAudit bool) *inboundFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := queries.NewGetInboundRaw(reader)
+	raw, err := queries.NewGetInboundRaw(reader, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	att, err := queries.NewGetInboundAttachment(reader, domain.DefaultInboundLimits(), 2)
+	att, err := queries.NewGetInboundAttachment(reader, domain.DefaultInboundLimits(), 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

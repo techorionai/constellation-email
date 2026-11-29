@@ -33,6 +33,12 @@ type options struct {
 	fetcher  inboundcontent.Fetcher
 	noFetch  bool
 	maxBytes int64
+	// maxAttempts is the limit of the attempts. 0 means 10.
+	maxAttempts int
+	// store wraps the store of the processor.
+	store func(*memory.Inbound) portinbound.Store
+	// log gets the log of the processor.
+	log io.Writer
 }
 
 func newFixture(t *testing.T, o options) *fixture {
@@ -48,10 +54,21 @@ func newFixture(t *testing.T, o options) *fixture {
 	if o.noFetch {
 		fetch = nil
 	}
+	var st portinbound.Store = f.store
+	if o.store != nil {
+		st = o.store(f.store)
+	}
+	if o.maxAttempts == 0 {
+		o.maxAttempts = 10
+	}
+	logOut := io.Discard
+	if o.log != nil {
+		logOut = o.log
+	}
 	p, err := appinbound.New(appinbound.Deps{
-		Store: f.store, Content: fetch, Tx: &platformmock.Transactor{}, Events: f.events, ClientID: "email",
-		MaxAttempts: 10, MaxAge: 24 * time.Hour, MaxBytes: o.maxBytes,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return f.now },
+		Store: st, Content: fetch, Tx: &platformmock.Transactor{}, Events: f.events, ClientID: "email",
+		MaxAttempts: o.maxAttempts, MaxAge: 24 * time.Hour, MaxBytes: o.maxBytes,
+		Log: slog.New(slog.NewTextHandler(logOut, nil)), Now: func() time.Time { return f.now },
 		Rand: func() float64 { return 0.5 },
 	})
 	if err != nil {
@@ -252,6 +269,34 @@ func TestU12_Processor(t *testing.T) {
 		}
 	})
 
+	// R12: a store error is not a fault of the content. It does not set the state
+	// failed with fetch_failed, also at the limit of the attempts.
+	t.Run("store_error_at_the_attempt_limit_keeps_the_row_pending", func(t *testing.T) {
+		f := newFixture(t, options{maxAttempts: 1})
+		id := f.add(t, domain.InboundContent{Raw: []byte(rawMessage)}, pass)
+		f.store.FailNext(errors.New("database down"))
+		f.run(t)
+		if r := f.state(id); r.State != domain.InboundPending || r.FailureCode != "" {
+			t.Fatalf("row = %+v, want pending with no failure code", r)
+		}
+	})
+
+	// R12: the processor logs a retry only if the store moved the next attempt.
+	t.Run("no_retry_log_if_the_defer_fails", func(t *testing.T) {
+		var logs strings.Builder
+		f := newFixture(t, options{log: &logs, store: func(m *memory.Inbound) portinbound.Store { return deferFails{m} }})
+		f.content.SetStopped(true)
+		ref := f.content.Put([]byte(rawMessage))
+		f.add(t, domain.InboundContent{Ref: &ref}, pass)
+		f.run(t)
+		if strings.Contains(logs.String(), "waits for a new attempt") {
+			t.Errorf("the log has a retry entry although the store did not move the attempt: %s", logs.String())
+		}
+		if !strings.Contains(logs.String(), "cannot move the next attempt") {
+			t.Errorf("the log has no error entry: %s", logs.String())
+		}
+	})
+
 	t.Run("row_stored_by_another_instance_during_the_read", func(t *testing.T) {
 		raced := &raceFetcher{}
 		f := newFixture(t, options{fetcher: raced})
@@ -268,6 +313,13 @@ func TestU12_Processor(t *testing.T) {
 	})
 }
 
+// deferFails is a store whose Defer fails.
+type deferFails struct{ *memory.Inbound }
+
+func (deferFails) Defer(context.Context, portinbound.Claim, time.Time) (bool, error) {
+	return false, errors.New("database down")
+}
+
 // raceFetcher takes the row again with a later clock and stores a result, as a
 // second instance does after the lease ends.
 type raceFetcher struct {
@@ -275,7 +327,7 @@ type raceFetcher struct {
 }
 
 func (r *raceFetcher) Fetch(ctx context.Context, ref domain.ContentRef, limit int64) ([]byte, error) {
-	other, err := r.f.store.Claim(ctx, r.f.now.Add(time.Hour), time.Minute)
+	other, err := r.f.store.Claim(ctx, r.f.now.Add(time.Hour), time.Minute, 10)
 	if err != nil {
 		return nil, err
 	}

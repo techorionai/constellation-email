@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -47,7 +46,10 @@ func TestI1_ContentContractSuiteWithMiniStack(t *testing.T) {
 	proxy := testserver.NewTCPProxy(t, ms.Addr)
 	fetcher, err := s3content.New(ctx, s3content.Config{
 		Bucket: bucket, Prefix: prefix, Region: "us-east-1", AccessKeyID: "test", SecretAccessKey: "test",
-		Endpoint: "http://" + proxy.Addr(), AllowInsecure: true, Timeout: 10 * time.Second,
+		Endpoint: "http://" + proxy.Addr(), AllowInsecure: true,
+		// R18: the test uses the default limit of 60 s. A short limit made F1 fail on a
+		// host with a high load. No case needs a short limit.
+		Timeout: s3content.DefaultTimeout,
 	})
 	if err != nil {
 		t.Fatal(err)

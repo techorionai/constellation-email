@@ -104,12 +104,16 @@ func (s *Inbound) Insert(_ context.Context, n inbound.New) (bool, error) {
 }
 
 // Claim takes one due pending row.
-func (s *Inbound) Claim(_ context.Context, now time.Time, lease time.Duration) (inbound.Claim, error) {
+func (s *Inbound) Claim(_ context.Context, now time.Time, lease time.Duration, maxAttempts int) (inbound.Claim, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var pick *inboundRow
 	for _, r := range s.rows {
 		if r.state != domain.InboundPending || r.nextAttempt.After(now) {
+			continue
+		}
+		if maxAttempts > 0 && r.attempts >= maxAttempts {
+			r.state, r.failureCode, r.raw = domain.InboundFailed, domain.InboundFetchFailed, nil
 			continue
 		}
 		if pick == nil || r.nextAttempt.Before(pick.nextAttempt) || (r.nextAttempt.Equal(pick.nextAttempt) && r.id < pick.id) {
