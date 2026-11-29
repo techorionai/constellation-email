@@ -68,7 +68,40 @@ The adapters for SES are `internal/adapters/sns` (the envelope, the signature, a
 
 The command `RecordProviderNotification` in the application layer calls the decoder of the provider key. In one transaction it records the notification ID, finds the message by the provider reference, and applies each event with the state rules of the domain: `delivered` does not replace `bounced` or `complained`, and `bounced` does not replace `complained`. It writes one event for each notification that changes a recipient, the suppression of a permanent bounce or of a complaint, and the audit entries. The handler, the command, and the domain have no provider name, no provider header name, and no provider check.
 
-The R13 item (inbound email) adds a field for inbound messages to `Notification` and a new domain type. It does not change the existing domain types.
+### Inbound email
+
+A provider that receives mail for the service sends a notice. The notice has the message, or it has a reference to the message that the provider stored. Inbound email uses 4 provider-neutral ports. The domain owns the inbound types. No SES, SNS, S3, or AWS type or import is in the domain, the ports, the application layer, or the handlers.
+
+| Part | Package | What it does |
+| ---- | ------- | ------------ |
+| Domain types | `internal/domain/inbound.go` | `InboundReceipt` (the decoder result), `InboundContent` (`Raw` or `Ref`), `ContentRef`, `Verdicts`, `InboundMessage` (the parsed message) |
+| Parser | `internal/domain/inbound_parse.go` | `ParseInbound`, `InboundAttachment`, `SafeAttachmentName`. It uses the standard library only. The limits stop a MIME bomb: a header block of 256 KiB, a depth of 10, 200 parts, and 100 addresses |
+| Notice port | `internal/ports/providernotices` | `Notification.Inbound` has the receipts. The same decoder, the same checks, and the same endpoint as the delivery notices |
+| Content port | `internal/ports/inboundcontent` | `Fetcher.Fetch(ctx, ref, maxBytes)` reads a message that the provider stored |
+| Store port | `internal/ports/inbound` | The store of the command, of the processor, and of the read queries |
+| Charset port | `internal/ports/charsets` | `Decoder.Reader` decodes a character set to UTF-8. The domain parser takes the method as its charset function |
+
+The adapters for SES are `internal/adapters/sesnotify` (the `Received` notice), `internal/adapters/s3content` (the `Fetcher` with S3), and `internal/adapters/charsets` (the charset tables of `golang.org/x/text`). The store adapters are `internal/adapters/postgres` and `internal/adapters/memory`. `s3content` is the only package that imports the S3 SDK. `internal/services/providers_ses.go` builds the fetcher and gives it to the processor as `built.content`. A provider with no stored form has no fetcher, and a row with a reference then fails with `content_refused`.
+
+The flow:
+
+1. The provider sends a notice. The route and the SNS adapter do the checks of the delivery notices. The decoder gives an `InboundReceipt`. It checks that the store location of a stored message is the configured location (the source rule).
+2. The command `RecordProviderNotification` stores the receipt in the table `inbound_messages` with the state `pending`, in the transaction of the notice ID. It returns 204. If `EMAIL_INBOUND__ENABLED` is `false`, it ignores the receipt.
+3. The processor (`internal/app/inbound`) takes a due row with `FOR UPDATE SKIP LOCKED` in one statement. The claim adds 1 to `attempts` and sets a lease. No transaction is open during the read. The processor reads the content through the content port, checks the size, parses the message, and stores the parts. The store step has the condition `attempts = <claimed attempts>`, so a late instance cannot overwrite a result. The same transaction writes the event `email.inbound.received`.
+4. A client with the scope `email:inbound:read` reads the message with the 4 operations of the contract.
+
+The virus verdict `fail` gives the state `failed` with `virus_detected` and no read. A message with another virus verdict is `available`, and the event and the API have the verdict. A consumer treats the content as not scanned if the verdict is not `pass`.
+
+`inboundcontenttest.Run` (F1 to F7) is the contract test suite of the content port. `inboundtest.Run` (S1 to S8) is the contract test suite of the store port. `noticestest.Run` has the cases N11 to N17 for the inbound notices. A decoder of a provider with no inbound email sets `Harness.InboundSkipReason`, and the suite skips these cases.
+
+The name check in `internal/archtest/names.go` reads the Go files of the domain, the ports, the application layer, and the handlers with `go/parser`. It fails if an identifier or a string literal has the word `ses`, `sns`, `s3`, `aws`, or `amazon`, or if a file imports an AWS package or `golang.org/x/text`. The list of allowed names is empty. Comments are not checked.
+
+#### Add an inbound provider
+
+1. Add an adapter for the notice (a `Decoder` or a `PayloadDecoder` that gives `domain.InboundReceipt`). If the provider stores large messages, add an adapter for `inboundcontent.Fetcher`.
+2. Pass `noticestest.Run` (N11 to N17) and `inboundcontenttest.Run` (F1 to F7) in the tests of the adapters.
+3. Add a config section, a provider file, and a map entry in `internal/services/providers.go`. Set `built.content` if the provider has a stored form.
+4. Add the adapter rules to `.golangci.yml`. The domain, the ports, the application layer, and the handlers do not change.
 
 ### Swap the provider
 

@@ -45,6 +45,23 @@ A worker can stop after the provider accepts a message and before the service wr
 
 The defaults are base 30 s (`EMAIL_WORKER__RETRY__BASE`), maximum 30 minutes (`__MAX`), and 8 attempts (`__ATTEMPTS`, 1 to 20). 8 attempts take about 2 hours. A retry sends only to the recipients that are still pending.
 
+## Inbound messages
+
+The processor reads the table `inbound_messages` each `EMAIL_INBOUND__POLL_INTERVAL`. The command that stores a notice wakes it. A message has the state `pending`, `available`, or `failed`.
+
+| Failure code | Meaning | What to do |
+| ------------ | ------- | ---------- |
+| `fetch_failed` | The processor could not read the content for `EMAIL_INBOUND__MAX_ATTEMPTS` attempts or for `EMAIL_INBOUND__MAX_AGE` | Check the IAM policy (`s3:GetObject`), the bucket name, and the network. The log has the reason code (`access_denied`, `no_bucket`, `throttled`, `timeout`) |
+| `content_not_found` | The object does not exist | Check the S3 lifecycle rule and the object key prefix |
+| `too_large` | The message is larger than `EMAIL_INBOUND__MAX_MESSAGE_BYTES` | Raise the limit, or ignore the message |
+| `content_refused` | The reference is not permitted, or the provider has no stored form | Set `EMAIL_SES__INBOUND__S3_BUCKET` and `EMAIL_SES__INBOUND__S3_PREFIX` |
+| `unreadable` | The header block is not valid | None. The message is not usable |
+| `virus_detected` | The provider gave the virus verdict `fail` | None. The service did not read the content and deleted the raw bytes |
+
+To find a lost message: list the rows with `state = 'failed'` or with a `pending` state that is older than `EMAIL_INBOUND__MAX_AGE`. The service writes a `warn` log record for each failed message with the ID and the code, and no address and no subject. A wrong bucket policy or IAM policy gives `fetch_failed` after 24 hours. The counter and the `warn` log show it before this limit. The retention job deletes the rows after 72 hours.
+
+Two or more instances can run. Each takes a row with a lease of `EMAIL_INBOUND__PROCESS_TIMEOUT` plus 1 minute. If an instance stops, the lease ends and another instance reads the message again.
+
 ## Metrics and logs
 
 | Name | Type | Attributes |
@@ -53,6 +70,7 @@ The defaults are base 30 s (`EMAIL_WORKER__RETRY__BASE`), maximum 30 minutes (`_
 | `constellation.email.send.duration` | Histogram | `provider` |
 | `constellation.email.queue.depth` | Gauge | none |
 | `constellation.email.messages.accepted` | Counter | none |
+| `constellation.email.inbound_messages` | Counter | `result` (`available`, `failed`, `retry`, `discarded`, `error`) |
 
 Each call of the provider has a span `email.send` with the attributes `email.provider`, `email.failure_kind`, and `email.failure_reason`.
 

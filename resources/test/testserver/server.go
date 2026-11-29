@@ -175,9 +175,13 @@ func (e *Env) StartE(t testing.TB, opts ...Option) (*Server, error) {
 		MaxAge: 12 * time.Hour, Retry: config.WorkerRetry{Base: time.Second, Max: 5 * time.Second, Attempts: 8},
 	}
 	job := retention.Config{Interval: time.Hour, BatchSize: retention.DefaultBatchSize}
+	cfg.Inbound = config.Inbound{
+		MaxMessageBytes: config.MaxInboundMessageBytes, Concurrency: 1, PollInterval: 100 * time.Millisecond, MaxAttempts: 10,
+		MaxAge: 24 * time.Hour, ProcessTimeout: time.Minute, AttachmentConcurrency: 4,
+	}
 	cfg.Retention = config.Retention{
 		Outbox: job, EventStream: job, AuditOutbox: job, AuditStream: job, Messages: job, IdempotencyKeys: job,
-		ProviderNotifications: job,
+		ProviderNotifications: job, InboundMessages: job,
 	}
 	valkeyUser := ""
 	if !s.noACL {
@@ -197,6 +201,7 @@ func (e *Env) StartE(t testing.TB, opts ...Option) (*Server, error) {
 			Region: "us-east-1", Endpoint: s.ses.endpoint, AllowInsecure: true, Timeout: 5 * time.Second, MaxMessageBytes: 10 << 20,
 			SecretAccessKeySecret: "ses/secret-access-key",
 			SNS:                   config.SESSNS{TopicARNs: []string{snstest.TopicARN}, MaxAge: time.Hour},
+			Inbound:               config.SESInbound{S3Timeout: 10 * time.Second},
 		}
 	}
 	for _, f := range s.configure {
@@ -404,3 +409,12 @@ func splitAddr(addr string, m *Mailpit) (string, int, error) {
 }
 
 var errNoSMTP = errors.New("testserver: the Env has no Mailpit and the test gave no SMTP address")
+
+// WithInbound turns on inbound email. A non-empty bucket sets the S3 store of the
+// SES provider. The tests use it with WithSES.
+func WithInbound(bucket, prefix string) Option {
+	return WithConfigure(func(c *config.Config) {
+		c.Inbound.Enabled = true
+		c.SES.Inbound.S3Bucket, c.SES.Inbound.S3Prefix = bucket, prefix
+	})
+}

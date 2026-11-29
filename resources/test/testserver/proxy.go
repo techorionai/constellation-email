@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	platformconfig "github.com/techorionai/constellation-platform-go/config"
@@ -25,6 +26,8 @@ type Proxy struct {
 	// blackhole makes the proxy accept a connection and give no answer.
 	blackhole bool
 	wg        sync.WaitGroup
+	// sent counts the bytes that clients sent to the target.
+	sent atomic.Int64
 }
 
 // NewProxy starts a proxy to the PostgreSQL container and returns it with a
@@ -151,8 +154,35 @@ func (p *Proxy) accept(l net.Listener) {
 		p.mu.Unlock()
 		p.wg.Add(2)
 		go p.pipe(c, up)
-		go p.pipe(up, c)
+		go p.pipeCounted(up, c)
 	}
+}
+
+// Accepted returns the number of bytes that clients sent to the target. A test
+// uses it to check that a client made no request.
+func (p *Proxy) Accepted() int { return int(p.sent.Load()) }
+
+// pipeCounted copies from a client to the target and counts the bytes.
+func (p *Proxy) pipeCounted(dst, src net.Conn) {
+	defer p.wg.Done()
+	_, _ = io.Copy(dst, countingReader{r: src, n: &p.sent})
+	_ = dst.Close()
+	_ = src.Close()
+	p.mu.Lock()
+	delete(p.conns, dst)
+	delete(p.conns, src)
+	p.mu.Unlock()
+}
+
+type countingReader struct {
+	r io.Reader
+	n *atomic.Int64
+}
+
+func (c countingReader) Read(b []byte) (int, error) {
+	n, err := c.r.Read(b)
+	c.n.Add(int64(n))
+	return n, err
 }
 
 func (p *Proxy) pipe(dst, src net.Conn) {
