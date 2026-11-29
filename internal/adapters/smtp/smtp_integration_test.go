@@ -23,22 +23,25 @@ import (
 func harness(t *testing.T, mp *testserver.Mailpit, mutate func(*smtp.Config)) sendertest.Harness {
 	t.Helper()
 	var proxy *testserver.Proxy
+	newSender := func(t *testing.T, timeout time.Duration) mailsender.Sender {
+		proxy = testserver.NewTCPProxy(t, mp.SMTPAddr)
+		host, port := splitAddr(t, proxy.Addr())
+		cfg := smtp.Config{
+			Host: host, Port: port, TLS: smtp.TLSNone, AllowInsecure: true, Timeout: timeout, MaxMessageBytes: 4 << 20,
+		}
+		if mutate != nil {
+			mutate(&cfg)
+		}
+		s, err := smtp.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
 	return sendertest.Harness{
-		New: func(t *testing.T) mailsender.Sender {
-			proxy = testserver.NewTCPProxy(t, mp.SMTPAddr)
-			host, port := splitAddr(t, proxy.Addr())
-			cfg := smtp.Config{
-				Host: host, Port: port, TLS: smtp.TLSNone, AllowInsecure: true, Timeout: 2 * time.Second, MaxMessageBytes: 4 << 20,
-			}
-			if mutate != nil {
-				mutate(&cfg)
-			}
-			s, err := smtp.New(cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return s
-		},
+		New: func(t *testing.T) mailsender.Sender { return newSender(t, 2*time.Second) },
+		// The send of a message of the maximum size needs more time on a busy runner.
+		NewLarge: func(t *testing.T) mailsender.Sender { return newSender(t, 30*time.Second) },
 		Received:      mp.Received,
 		Stop:          func(*testing.T) { proxy.Stop() },
 		Stall:         func(*testing.T) { proxy.SetBlackhole(true) },

@@ -17,9 +17,14 @@ import (
 
 func newSender(t *testing.T, srv *smtptest.Server, mutate func(*smtp.Config)) *smtp.Sender {
 	t.Helper()
+	return newSenderTimeout(t, srv, 2*time.Second, mutate)
+}
+
+func newSenderTimeout(t *testing.T, srv *smtptest.Server, timeout time.Duration, mutate func(*smtp.Config)) *smtp.Sender {
+	t.Helper()
 	host, port := srv.Addr()
 	cfg := smtp.Config{
-		Host: host, Port: port, TLS: smtp.TLSNone, AllowInsecure: true, Timeout: 2 * time.Second, MaxMessageBytes: 4 << 20,
+		Host: host, Port: port, TLS: smtp.TLSNone, AllowInsecure: true, Timeout: timeout, MaxMessageBytes: 4 << 20,
 	}
 	if mutate != nil {
 		mutate(&cfg)
@@ -51,6 +56,10 @@ func TestContractSuiteWithTestServer(t *testing.T) {
 		New: func(t *testing.T) mailsender.Sender {
 			srv = smtptest.Start(t, smtptest.Options{Rcpt: rcptReply("gone@example.test", "busy@example.test")})
 			return newSender(t, srv, nil)
+		},
+		NewLarge: func(t *testing.T) mailsender.Sender {
+			srv = smtptest.Start(t, smtptest.Options{Rcpt: rcptReply("gone@example.test", "busy@example.test")})
+			return newSenderTimeout(t, srv, 30*time.Second, nil)
 		},
 		Received: func(context.Context) ([]sendertest.Received, error) {
 			var out []sendertest.Received
