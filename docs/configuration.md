@@ -11,7 +11,8 @@ The service reads environment variables with the prefix `EMAIL_`. A double under
 | `EMAIL_DATABASE__*` | | PostgreSQL (`clients/postgres.Config`). `MAX_CONNS` must be 10 plus the number of send workers or more (14 for the default 4 workers) |
 | `EMAIL_VALKEY__*` | | Valkey (`clients/valkey.Config`). Use the key prefix `email` |
 | `EMAIL_AUTH__*` | | The JWT verifier (`auth/jwt.Config`). `ISSUER` is required |
-| `EMAIL_AUTH__INTROSPECT__*` | cache `30s` | The verifier of personal API tokens. The cache time is 1 s to 60 s |
+| `EMAIL_AUTH__INTROSPECT__*` | cache `30s` | The verifier of personal API tokens. The cache time is 1 s to 60 s. A revoked token stops within seconds when the revocation listener reads the stream of the identity service. The cache time is the upper limit when the listener cannot read |
+| `EMAIL_AUTH__INTROSPECT__REVOCATION__POLL_INTERVAL` | `1s` | The time between two reads of the stream `events.stream:identity` by the revocation listener. The range is 200 ms to 10 s |
 | `EMAIL_CLIENT__*` | | The client credentials of the service (`auth/clientcred.Config`) |
 | `EMAIL_IDENTITY__*` | | The identity client (`clients/identity.Config`) |
 | `EMAIL_EVENTS__*` | | The events client (`clients/events.Config`) |

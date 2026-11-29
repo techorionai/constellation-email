@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/techorionai/constellation-platform-go/auth/introspect"
 	"github.com/techorionai/constellation-platform-go/clients/events"
 	clientpg "github.com/techorionai/constellation-platform-go/clients/postgres"
 	clientvk "github.com/techorionai/constellation-platform-go/clients/valkey"
@@ -32,16 +33,17 @@ import (
 )
 
 type settings struct {
-	db        *DB
-	logger    *slog.Logger
-	client    string
-	configure []func(*config.Config)
-	clock     func() time.Time
-	noACL     bool
-	panicPath bool
-	smtpAddr  string
-	afterSend func(domain.MessageID) bool
-	ses       *sesSetup
+	db                         *DB
+	logger                     *slog.Logger
+	client                     string
+	configure                  []func(*config.Config)
+	clock                      func() time.Time
+	noACL                      bool
+	valkeyUser, valkeyPassword string
+	panicPath                  bool
+	smtpAddr                   string
+	afterSend                  func(domain.MessageID) bool
+	ses                        *sesSetup
 }
 
 type sesSetup struct {
@@ -92,6 +94,12 @@ const PanicPath = "/test/panic"
 // WithPanicRoute adds a route at PanicPath that panics. It lets a test check the
 // response of the recovery of the server.
 func WithPanicRoute() Option { return func(s *settings) { s.panicPath = true } }
+
+// WithValkeyUser makes the service connect with the Valkey user. Make the user
+// with Env.NewValkeyACLUserWithout.
+func WithValkeyUser(user, password string) Option {
+	return func(s *settings) { s.valkeyUser, s.valkeyPassword = user, password }
+}
 
 // WithConfigure changes the config before the service starts.
 func WithConfigure(f func(*config.Config)) Option {
@@ -149,6 +157,7 @@ func (e *Env) StartE(t testing.TB, opts ...Option) (*Server, error) {
 			Introspect: config.Introspect{
 				CacheTTL: 30 * time.Second, InactiveTTL: 5 * time.Second, CacheSize: 10000, InactiveCacheSize: 1000,
 				MaxConcurrent: 16, MaxCallsPerSecond: 20, HTTPTimeout: 5 * time.Second, AllowInsecureHTTP: true,
+				Revocation: introspect.RevocationConfig{PollInterval: 200 * time.Millisecond},
 			},
 		},
 		Client: e.ClientConfig(s.client),
@@ -184,7 +193,11 @@ func (e *Env) StartE(t testing.TB, opts ...Option) (*Server, error) {
 		ProviderNotifications: job, InboundMessages: job,
 	}
 	valkeyUser := ""
-	if !s.noACL {
+	switch {
+	case s.valkeyUser != "":
+		valkeyUser = s.valkeyUser
+		cfg.Valkey.Username, cfg.Valkey.Password = valkeyUser, platformconfig.Secret(s.valkeyPassword)
+	case !s.noACL:
 		var pw string
 		valkeyUser, pw = e.NewValkeyACLUser(t)
 		cfg.Valkey.Username, cfg.Valkey.Password = valkeyUser, platformconfig.Secret(pw)

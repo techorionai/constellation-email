@@ -121,6 +121,9 @@ type Introspect struct {
 	MaxCallsPerSecond int           `env:"MAX_CALLS_PER_SECOND" envDefault:"20"`
 	HTTPTimeout       time.Duration `env:"HTTP_TIMEOUT" envDefault:"5s"`
 	AllowInsecureHTTP bool          `env:"ALLOW_INSECURE_HTTP" envDefault:"false"`
+	// Revocation is the config of the listener that removes the cached result of
+	// a revoked API token. It reads the event stream of the identity service.
+	Revocation introspect.RevocationConfig `envPrefix:"REVOCATION__"`
 }
 
 // Auth is the config of the token verifiers. It has the fields of
@@ -232,6 +235,9 @@ func (c Config) Validate() error {
 	}
 	if ttl := c.Auth.Introspect.CacheTTL; ttl < MinIntrospectCacheTTL || ttl > MaxIntrospectCacheTTL {
 		errs = append(errs, fmt.Errorf("%sAUTH__INTROSPECT__CACHE_TTL: must be from %s to %s", Prefix, MinIntrospectCacheTTL, MaxIntrospectCacheTTL))
+	}
+	if err := c.Auth.Introspect.Revocation.Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("%sAUTH__INTROSPECT__REVOCATION__POLL_INTERVAL: must be from 200ms to 10s", Prefix))
 	}
 	for _, j := range []struct {
 		name string

@@ -9,8 +9,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"net"
@@ -23,6 +25,7 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	mobycontainer "github.com/moby/moby/api/types/container"
 	mobynetwork "github.com/moby/moby/api/types/network"
@@ -495,6 +498,14 @@ func ACLSelectors() []string {
 // provisioner does. It returns the name and the password.
 func (e *Env) NewValkeyACLUser(t testing.TB) (string, string) {
 	t.Helper()
+	return e.NewValkeyACLUserWithout(t)
+}
+
+// NewValkeyACLUserWithout is NewValkeyACLUser, but the rights in drop are
+// removed from the stream selectors, for example "+xrange". It lets a test start
+// the service with a user that lacks a right.
+func (e *Env) NewValkeyACLUserWithout(t testing.TB, drop ...string) (string, string) {
+	t.Helper()
 	e.mu.Lock()
 	e.dbSeq++
 	n := e.dbSeq
@@ -503,11 +514,95 @@ func (e *Env) NewValkeyACLUser(t testing.TB) (string, string) {
 	password := fmt.Sprintf("pw%d", time.Now().UnixNano())
 	args := []string{"ACL", "SETUSER", user, "on", ">" + password, "~email:*"}
 	args = append(args, strings.Fields(ACLRule)...)
-	args = append(args, ACLSelectors()...)
+	for _, sel := range ACLSelectors() {
+		for _, d := range drop {
+			sel = strings.ReplaceAll(sel, " "+d, "")
+		}
+		args = append(args, sel)
+	}
 	admin := e.ValkeyAdmin(t)
 	if err := admin.Do(context.Background(), admin.B().Arbitrary(args[0]).Args(args[1:]...).Build()).Error(); err != nil {
 		t.Fatalf("testserver: ACL SETUSER: %v", err)
 	}
 	containers.RegisterAuditApps(t, admin, "email")
 	return user, password
+}
+
+// APIToken makes an active personal API token in the identity database of the
+// Env. The identity image makes such a token only for a user session, and the
+// test environment has no user login. The helper writes a user, the role
+// assignments of the user, and a token row, so that the introspection of the
+// identity container runs for real. Each role has the form app:role, for
+// example email:viewer. The scope of the token is the set of the
+// permissions of the roles in the current manifests, so the helper waits for the
+// publish of the manifests. It returns the token value and the token ID.
+func (e *Env) APIToken(t testing.TB, userRoles ...string) (value, id string) {
+	t.Helper()
+	ctx := context.Background()
+	base, err := e.PG.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		t.Fatalf("testserver: PostgreSQL URL: %v", err)
+	}
+	pool, err := pgxpool.New(ctx, strings.Replace(base, "/postgres?", "/identity?", 1))
+	if err != nil {
+		t.Fatalf("testserver: open the identity database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	var scope []string
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		scope = scope[:0]
+		for _, r := range userRoles {
+			app, role, ok := strings.Cut(r, ":")
+			if !ok {
+				t.Fatalf("testserver: role %q is not app:role", r)
+			}
+			rows, err := pool.Query(ctx, `SELECT permission FROM role_permissions WHERE app = $1 AND role = $2`, app, role)
+			if err != nil {
+				t.Fatalf("testserver: read the permissions of %s: %v", r, err)
+			}
+			for rows.Next() {
+				var p string
+				if err := rows.Scan(&p); err != nil {
+					t.Fatalf("testserver: scan: %v", err)
+				}
+				scope = append(scope, p)
+			}
+			rows.Close()
+		}
+		if len(scope) > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if len(scope) == 0 {
+		t.Fatalf("testserver: the roles %v have no permissions in the identity database", userRoles)
+	}
+
+	userID, tokenID := uuid.NewString(), uuid.NewString()
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		t.Fatal(err)
+	}
+	value = "cpat_" + base64.RawURLEncoding.EncodeToString(secret)
+	sum := sha256.Sum256([]byte(value))
+	now := time.Now().UTC()
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, email, name, status, created_at, updated_at)
+		VALUES ($1, $2, 'Test user', 'active', $3, $3)`, userID, userID+"@example.com", now); err != nil {
+		t.Fatalf("testserver: insert the user: %v", err)
+	}
+	for _, r := range userRoles {
+		app, role, _ := strings.Cut(r, ":")
+		if _, err := pool.Exec(ctx, `INSERT INTO user_roles (user_id, app, role, source) VALUES ($1, $2, $3, 'api')`,
+			userID, app, role); err != nil {
+			t.Fatalf("testserver: insert the role: %v", err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO api_tokens (id, token_hash, user_id, name, scope, created_at, expires_at)
+		VALUES ($1, $2, $3, 'test token', $4, $5, $6)`,
+		tokenID, hex.EncodeToString(sum[:]), userID, strings.Join(scope, " "), now, now.Add(24*time.Hour)); err != nil {
+		t.Fatalf("testserver: insert the token: %v", err)
+	}
+	return value, tokenID
 }
