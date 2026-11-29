@@ -13,6 +13,7 @@ import (
 	smtpadapter "github.com/techorionai/constellation-email/internal/adapters/smtp"
 	"github.com/techorionai/constellation-email/internal/config"
 	"github.com/techorionai/constellation-email/internal/domain"
+	"github.com/techorionai/constellation-email/internal/ports/inboundcontent"
 	"github.com/techorionai/constellation-email/internal/ports/mailsender"
 	"github.com/techorionai/constellation-email/internal/ports/providernotices"
 )
@@ -43,6 +44,9 @@ type provider struct {
 type built struct {
 	sender  mailsender.Sender
 	decoder providernotices.Decoder
+	// content reads the message of a large inbound notice. It is nil for a provider
+	// with no stored form.
+	content inboundcontent.Fetcher
 }
 
 // providers maps the value of EMAIL_PROVIDER to the provider. This map is the

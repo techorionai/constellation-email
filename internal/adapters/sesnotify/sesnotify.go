@@ -23,12 +23,32 @@ import (
 const Provider = "ses"
 
 // Decoder decodes the JSON of an SES notification.
-type Decoder struct{}
+type Decoder struct {
+	bucket string
+	prefix string
+}
 
 var _ providernotices.PayloadDecoder = Decoder{}
 
+// Option changes the decoder.
+type Option func(*Decoder)
+
+// WithInbound sets the store location that the decoder permits for a received
+// message that SES stored. The bucket must be the bucket of the notice. The object
+// key must start with the prefix. An empty bucket means that the decoder refuses
+// each notice with a stored message.
+func WithInbound(bucket, prefix string) Option {
+	return func(d *Decoder) { d.bucket, d.prefix = bucket, prefix }
+}
+
 // New makes a decoder.
-func New() Decoder { return Decoder{} }
+func New(opts ...Option) Decoder {
+	d := Decoder{}
+	for _, o := range opts {
+		o(&d)
+	}
+	return d
+}
 
 // message has the fields of the SES notification that the service reads. It has
 // no subject, no header, and no diagnostic text.
@@ -55,11 +75,13 @@ type message struct {
 			EmailAddress string `json:"emailAddress"`
 		} `json:"complainedRecipients"`
 	} `json:"complaint"`
+	Receipt *receipt `json:"receipt"`
+	Content string   `json:"content"`
 }
 
 // DecodePayload decodes the JSON of an SES notification. A kind that the service
 // does not use, for example Open or Click, gives no event and no error.
-func (Decoder) DecodePayload(_ context.Context, payload []byte, id string, receivedAt time.Time) (providernotices.Notification, error) {
+func (d Decoder) DecodePayload(_ context.Context, payload []byte, id string, receivedAt time.Time) (providernotices.Notification, error) {
 	var m message
 	if err := json.Unmarshal(payload, &m); err != nil {
 		return providernotices.Notification{}, providernotices.Malformed("ses_json")
@@ -74,6 +96,8 @@ func (Decoder) DecodePayload(_ context.Context, payload []byte, id string, recei
 	var stamp string
 	var recipients []string
 	switch kind {
+	case "Received":
+		return d.decodeReceived(m, id, receivedAt)
 	case "Delivery":
 		if m.Delivery == nil {
 			return providernotices.Notification{}, providernotices.Malformed("ses_delivery")

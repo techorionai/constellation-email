@@ -24,6 +24,7 @@ import (
 	apperrors "github.com/techorionai/constellation-email/internal/common/errors"
 	"github.com/techorionai/constellation-email/internal/domain"
 	"github.com/techorionai/constellation-email/internal/handlers/http/gen"
+	"github.com/techorionai/constellation-email/internal/ports/inbound"
 )
 
 // Body limits. The send operation has a body of a maximum of 2 MiB (contract).
@@ -163,6 +164,12 @@ type Deps struct {
 	SendMessage  executor.ExecutorWithReturn[commands.SendMessage, domain.Message]
 	GetMessage   executor.ExecutorWithReturn[queries.GetMessage, domain.Message]
 	ListMessages executor.ExecutorWithReturn[queries.ListMessages, queries.ListMessagesResult]
+
+	// The 4 read operations of the inbound messages.
+	ListInboundMessages  executor.ExecutorWithReturn[queries.ListInboundMessages, queries.ListInboundMessagesResult]
+	GetInboundMessage    executor.ExecutorWithReturn[queries.GetInboundMessage, inbound.Message]
+	GetInboundRaw        executor.ExecutorWithReturn[queries.GetInboundRaw, []byte]
+	GetInboundAttachment executor.ExecutorWithReturn[queries.GetInboundAttachment, queries.InboundAttachmentResult]
 
 	// Verifier checks the bearer token of each /v1 request. Scopes gives the
 	// scopes of each /v1 operation. Without them, each /v1 request fails with

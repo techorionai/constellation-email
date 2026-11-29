@@ -45,9 +45,11 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/techorionai/constellation-email/api/openapi"
+	charsetsadapter "github.com/techorionai/constellation-email/internal/adapters/charsets"
 	"github.com/techorionai/constellation-email/internal/adapters/postgres"
 	"github.com/techorionai/constellation-email/internal/adapters/valkeyqueue"
 	"github.com/techorionai/constellation-email/internal/app/commands"
+	inboundproc "github.com/techorionai/constellation-email/internal/app/inbound"
 	"github.com/techorionai/constellation-email/internal/app/queries"
 	"github.com/techorionai/constellation-email/internal/app/worker"
 	apperrors "github.com/techorionai/constellation-email/internal/common/errors"
@@ -331,6 +333,20 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	ruleRepo := postgres.NewSenderRules(a.db.Pool)
 	suppressionRepo := postgres.NewSuppressions(a.db.Pool)
 	deliveryStore := postgres.NewDeliveries(a.db.Pool)
+	inboundStore := postgres.NewInbound(a.db.Pool)
+	var inboundProcessor *inboundproc.Processor
+	if cfg.Inbound.Enabled {
+		inboundProcessor, err = inboundproc.New(inboundproc.Deps{
+			Store: inboundStore, Content: prov.content, Charsets: charsetsadapter.New(), Tx: tx, Events: eventWriter,
+			NotifyEvents: eventsRelay.Notify, ClientID: cfg.Client.ID, Policy: retryPolicy(cfg.Worker),
+			Concurrency: cfg.Inbound.Concurrency, PollInterval: cfg.Inbound.PollInterval, MaxAttempts: cfg.Inbound.MaxAttempts,
+			MaxAge: cfg.Inbound.MaxAge, ProcessTimeout: cfg.Inbound.ProcessTimeout, MaxBytes: cfg.Inbound.MaxMessageBytes,
+			Log: log, Now: o.clock,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	sendWorker, err := worker.New(worker.Deps{
 		Messages: messageStore, Suppressions: suppressionRepo, Rules: ruleRepo, Queue: queue, Sender: sender, Tx: tx,
 		Provider: cfg.Provider, Policy: retryPolicy(cfg.Worker),
@@ -352,6 +368,13 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 		defer a.backgroundWG.Done()
 		sendWorker.Run(a.backgroundCtx)
 	}()
+	if inboundProcessor != nil {
+		a.backgroundWG.Add(1)
+		go func() {
+			defer a.backgroundWG.Done()
+			inboundProcessor.Run(a.backgroundCtx)
+		}()
+	}
 
 	// 5. Publish the manifest and the event types in the background. A producer
 	// gets a token for the audience events only after the registration.
@@ -388,6 +411,7 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	notifyBase.ClientID = cfg.Client.ID
 	recordNotification, err := commands.NewRecordProviderNotification(commands.RecordProviderNotificationDeps{
 		Base: notifyBase, Decoders: decoders, Store: deliveryStore, Gate: gate, Events: eventWriter, NotifyEvents: eventsRelay.Notify,
+		Inbound: inboundStore, InboundEnabled: cfg.Inbound.Enabled, NotifyInbound: wakeInbound(inboundProcessor),
 	})
 	if err != nil {
 		return nil, err
@@ -431,6 +455,23 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 	if err != nil {
 		return nil, err
 	}
+	inboundReader := queries.InboundReader{Store: inboundStore, Tx: tx, Audit: auditWriter, NotifyAudit: auditRelay.Notify}
+	listInbound, err := queries.NewListInboundMessages(inboundReader)
+	if err != nil {
+		return nil, err
+	}
+	getInbound, err := queries.NewGetInboundMessage(inboundReader)
+	if err != nil {
+		return nil, err
+	}
+	getInboundRaw, err := queries.NewGetInboundRaw(inboundReader)
+	if err != nil {
+		return nil, err
+	}
+	getInboundAttachment, err := queries.NewGetInboundAttachment(inboundReader, domain.DefaultInboundLimits(), cfg.Inbound.AttachmentConcurrency)
+	if err != nil {
+		return nil, err
+	}
 	a.verify.Start(context.WithoutCancel(ctx))
 	observe := []decorators.Option{decorators.WithLogger(log), decorators.WithErrorLevel(errorLevel)}
 	verifier := auth.ByFormat(a.verify, apiVerifier)
@@ -456,6 +497,11 @@ func Start(ctx context.Context, cfg config.Config, opts ...Option) (_ *App, err 
 		SendMessage:  decorators.ApplyTracing(decorators.ApplyLogging(sendMessage, "SendMessage", observe...), "SendMessage"),
 		GetMessage:   decorators.ApplyTracing(decorators.ApplyLogging(queries.NewGetMessage(messageStore), "GetMessage", observe...), "GetMessage"),
 		ListMessages: decorators.ApplyTracing(decorators.ApplyLogging(queries.NewListMessages(messageStore), "ListMessages", observe...), "ListMessages"),
+
+		ListInboundMessages:  decorators.ApplyTracing(decorators.ApplyLogging(listInbound, "ListInboundMessages", observe...), "ListInboundMessages"),
+		GetInboundMessage:    decorators.ApplyTracing(decorators.ApplyLogging(getInbound, "GetInboundMessage", observe...), "GetInboundMessage"),
+		GetInboundRaw:        decorators.ApplyTracing(decorators.ApplyLogging(getInboundRaw, "GetInboundRaw", observe...), "GetInboundRaw"),
+		GetInboundAttachment: decorators.ApplyTracing(decorators.ApplyLogging(getInboundAttachment, "GetInboundAttachment", observe...), "GetInboundAttachment"),
 
 		Verifier:   verifier,
 		Scopes:     scopes,
@@ -638,8 +684,18 @@ func (a *App) messageJobs(store messages.Store, queue sendqueue.Queue) ([]retent
 	if err != nil {
 		return nil, fmt.Errorf("make the provider notification purger: %w", err)
 	}
+	inboundPurger, err := retentionpg.NewTablePurger(a.db.Pool, retentionpg.TableSpec{
+		Table: "inbound_messages", TimeColumn: "received_at", KeyColumn: "id",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("make the inbound message purger: %w", err)
+	}
 	r := a.cfg.Retention
 	return []retention.Job{
+		{
+			Name: "inbound_messages", Config: r.InboundMessages, DefaultPeriod: config.DefaultInboundMessageRetentionPeriod,
+			Purger: inboundPurger,
+		},
 		{
 			Name: "provider_notifications", Config: r.ProviderNotifications, DefaultPeriod: config.DefaultProviderNotificationRetentionPeriod,
 			Purger: notificationPurger,
@@ -647,6 +703,15 @@ func (a *App) messageJobs(store messages.Store, queue sendqueue.Queue) ([]retent
 		{Name: "messages", Config: r.Messages, DefaultPeriod: config.DefaultMessageRetentionPeriod, Purger: worker.Purger{Store: store, Queue: queue}},
 		{Name: "idempotency_keys", Config: r.IdempotencyKeys, DefaultPeriod: config.DefaultMessageRetentionPeriod, Purger: keyPurger},
 	}, nil
+}
+
+// wakeInbound returns the function that wakes the processor after a commit. It
+// does nothing if inbound email is off.
+func wakeInbound(p *inboundproc.Processor) func() {
+	if p == nil {
+		return nil
+	}
+	return p.Wake
 }
 
 // retryPolicy maps the config of the worker to the retry rules of the domain.

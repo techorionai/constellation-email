@@ -1,6 +1,7 @@
 // Package noticestest is the contract test suite of the provider port
 // providernotices.Decoder. Each decoder calls Run in its tests with a Harness for
-// its provider. The cases N1 to N10 are in the plan of the SES adapter.
+// its provider. The cases N1 to N10 are for the delivery notifications and N11 to N17 for the
+// inbound messages.
 package noticestest
 
 import (
@@ -45,6 +46,12 @@ type Harness struct {
 	// Ignored returns an authentic request of a kind that the service does not
 	// use, for example an open event.
 	Ignored func(t *testing.T) providernotices.Raw
+	// AuthenticInbound returns an authentic request for a received message. It is
+	// nil for a provider with no inbound email. Then InboundSkipReason is set.
+	AuthenticInbound func(t *testing.T, e InboundEvent) providernotices.Raw
+	// InboundSkipReason is the reason why the provider has no inbound email. The
+	// suite skips the cases N11 to N17 with it.
+	InboundSkipReason string
 }
 
 func decode(t *testing.T, h Harness, raw providernotices.Raw) (providernotices.Notification, error) {
@@ -78,7 +85,7 @@ func sameRecipients(a []domain.Address, b []domain.Address) bool {
 	return slices.Equal(x, y)
 }
 
-// Run runs the cases N1 to N10.
+// Run runs the cases N1 to N17.
 func Run(t *testing.T, h Harness) {
 	t.Helper()
 	const secret = "SECRET-SUBJECT-xyzzy"
@@ -198,6 +205,8 @@ func Run(t *testing.T, h Harness) {
 			t.Errorf("the notification ID changed with a field that is not authenticated")
 		}
 	})
+
+	runInbound(t, h)
 }
 
 // checkFields checks that each field of the event has a standard type, a domain

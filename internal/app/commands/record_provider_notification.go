@@ -19,6 +19,7 @@ import (
 	apperrors "github.com/techorionai/constellation-email/internal/common/errors"
 	"github.com/techorionai/constellation-email/internal/domain"
 	"github.com/techorionai/constellation-email/internal/ports/deliveries"
+	portinbound "github.com/techorionai/constellation-email/internal/ports/inbound"
 	"github.com/techorionai/constellation-email/internal/ports/providernotices"
 )
 
@@ -160,6 +161,15 @@ type RecordProviderNotificationDeps struct {
 	Decoders providernotices.Registry
 	Store    deliveries.Store
 	Gate     *NotificationGate
+	// Inbound stores the received messages. It is nil when the service has no
+	// inbound store. InboundEnabled must then be false.
+	Inbound portinbound.Store
+	// InboundEnabled turns on the storage of received messages. If it is false,
+	// the command ignores each receipt.
+	InboundEnabled bool
+	// NotifyInbound tells the processor about a new row. It runs after the commit.
+	// A nil value does nothing.
+	NotifyInbound func()
 	// Events writes the delivery events in the transaction of the change.
 	Events outbox.Writer
 	// NotifyEvents tells the event relay about a new row. It runs after the
@@ -194,6 +204,12 @@ func NewRecordProviderNotification(d RecordProviderNotificationDeps) (*RecordPro
 	}
 	if d.NotifyEvents == nil {
 		d.NotifyEvents = func() {}
+	}
+	if d.NotifyInbound == nil {
+		d.NotifyInbound = func() {}
+	}
+	if d.InboundEnabled && d.Inbound == nil {
+		return nil, errors.New("make the provider notification command: the inbound store is required when inbound email is on")
 	}
 	results, err := otel.Meter("email").Int64Counter("constellation.email.provider_notifications",
 		metric.WithUnit("{notification}"),
@@ -249,12 +265,18 @@ func (h *RecordProviderNotificationHandler) Execute(ctx context.Context, cmd Rec
 		h.d.Log.ErrorContext(ctx, "a provider notification decoder failed", "provider", label)
 		return errors.New("decode the provider notification: the decoder failed")
 	}
-	if len(note.Delivery) == 0 {
+	if !h.d.InboundEnabled {
+		note.Inbound = nil
+	}
+	if len(note.Delivery) == 0 && len(note.Inbound) == 0 {
 		h.count(ctx, label, "ignored")
 		return nil
 	}
 	err = h.d.Tx.WithinTx(ctx, func(ctx context.Context) error {
-		return h.apply(ctx, label, cmd.Raw.ReceivedAt, note.Delivery)
+		if err := h.apply(ctx, label, cmd.Raw.ReceivedAt, note.Delivery); err != nil {
+			return err
+		}
+		return h.applyInbound(ctx, label, cmd.Raw.ReceivedAt, note.Inbound)
 	}, transaction.Name("record_provider_notification"))
 	if err != nil {
 		unavailable := errors.Is(err, deliveries.ErrUnavailable) || h.d.Store.Unavailable(err)
