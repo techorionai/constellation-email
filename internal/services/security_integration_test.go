@@ -304,7 +304,7 @@ func waitPublished(t *testing.T, db testserver.DB, n int) {
 	if err != nil {
 		t.Fatalf("connect to the database: %v", err)
 	}
-	defer conn.Close(ctx)
+	defer func() { _ = conn.Close(ctx) }()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		var got int
