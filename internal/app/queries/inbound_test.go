@@ -79,9 +79,11 @@ func TestGetAttachmentAuditsAfterTheParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res, err := h.Execute(ctx, queries.GetInboundAttachment{ID: id, Index: 0}); err != nil || string(res.Data) != "PDF" {
+	res, err := h.Execute(ctx, queries.GetInboundAttachment{ID: id, Index: 0})
+	if err != nil || string(res.Data) != "PDF" {
 		t.Fatalf("attachment 0: %+v, %v", res, err)
 	}
+	res.Release()
 	if n := len(aw.Entries()); n != 1 || lastResult(t, aw) != "success" {
 		t.Fatalf("entries = %d, result = %q, want 1 and success", n, lastResult(t, aw))
 	}
@@ -126,11 +128,17 @@ func TestRawReadsWaitForASlot(t *testing.T) {
 	}
 	for name, run := range map[string]func(ctx context.Context) error{
 		"raw": func(ctx context.Context) error {
-			_, err := rawH.Execute(ctx, queries.GetInboundRaw{ID: id})
+			res, err := rawH.Execute(ctx, queries.GetInboundRaw{ID: id})
+			if err == nil {
+				res.Release()
+			}
 			return err
 		},
 		"attachment": func(ctx context.Context) error {
-			_, err := attH.Execute(ctx, queries.GetInboundAttachment{ID: id, Index: 0})
+			res, err := attH.Execute(ctx, queries.GetInboundAttachment{ID: id, Index: 0})
+			if err == nil {
+				res.Release()
+			}
 			return err
 		},
 	} {
@@ -171,4 +179,70 @@ func (s *blockingStore) Raw(ctx context.Context, id string) ([]byte, error) {
 	case <-ctx.Done():
 	}
 	return s.Inbound.Raw(ctx, id)
+}
+
+// R19: a successful read keeps the slot until the caller calls Release. An error
+// frees the slot at once. More than one call of Release is safe.
+func TestSlotIsHeldUntilRelease(t *testing.T) {
+	_, _, reader, id := inboundSetup(t, oneAttachment)
+	rawH, err := queries.NewGetInboundRaw(reader, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attH, err := queries.NewGetInboundAttachment(reader, domain.DefaultInboundLimits(), 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := func(run func(ctx context.Context) error) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		var pe *apperrors.ProblemError
+		return errors.As(run(ctx), &pe) && pe.Status == 503
+	}
+	rawRun := func(ctx context.Context) error {
+		res, err := rawH.Execute(ctx, queries.GetInboundRaw{ID: id})
+		if err == nil {
+			res.Release()
+		}
+		return err
+	}
+	attRun := func(ctx context.Context) error {
+		res, err := attH.Execute(ctx, queries.GetInboundAttachment{ID: id, Index: 0})
+		if err == nil {
+			res.Release()
+		}
+		return err
+	}
+
+	rawRes, err := rawH.Execute(context.Background(), queries.GetInboundRaw{ID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !busy(rawRun) {
+		t.Error("raw: the slot is free before Release, want it held")
+	}
+	rawRes.Release()
+	rawRes.Release()
+	if busy(rawRun) {
+		t.Error("raw: the slot is held after Release, want it free")
+	}
+
+	attRes, err := attH.Execute(context.Background(), queries.GetInboundAttachment{ID: id, Index: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !busy(attRun) {
+		t.Error("attachment: the slot is free before Release, want it held")
+	}
+	attRes.Release()
+	if busy(attRun) {
+		t.Error("attachment: the slot is held after Release, want it free")
+	}
+	// An error frees the slot.
+	if _, err := attH.Execute(context.Background(), queries.GetInboundAttachment{ID: id, Index: 5}); err == nil {
+		t.Fatal("index 5: want an error")
+	}
+	if busy(attRun) {
+		t.Error("attachment: the slot is held after an error, want it free")
+	}
 }

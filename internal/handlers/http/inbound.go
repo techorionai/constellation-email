@@ -64,12 +64,13 @@ func (s *Server) InboundMessagesGet(ctx context.Context, req gen.InboundMessages
 // message/rfc822.
 func (s *Server) InboundMessagesGetRaw(ctx context.Context, req gen.InboundMessagesGetRawRequestObject) (gen.InboundMessagesGetRawResponseObject, error) {
 	id := req.Id.String()
-	raw, err := s.d.GetInboundRaw.Execute(ctx, queries.GetInboundRaw{ID: id})
+	res, err := s.d.GetInboundRaw.Execute(ctx, queries.GetInboundRaw{ID: id})
 	if err != nil {
 		return nil, err
 	}
+	raw := res.Data
 	return gen.InboundMessagesGetRaw200Messagerfc822Response{
-		Body:          bytes.NewReader(raw),
+		Body:          &slotBody{Reader: bytes.NewReader(raw), release: res.Release},
 		ContentLength: int64(len(raw)),
 		Headers: gen.InboundMessagesGetRaw200ResponseHeaders{
 			CacheControl: cacheControl, Pragma: pragma, XContentTypeOptions: "nosniff",
@@ -86,13 +87,30 @@ func (s *Server) InboundMessagesGetAttachment(ctx context.Context, req gen.Inbou
 		return nil, err
 	}
 	return gen.InboundMessagesGetAttachment200ApplicationoctetStreamResponse{
-		Body:          bytes.NewReader(res.Data),
+		Body:          &slotBody{Reader: bytes.NewReader(res.Data), release: res.Release},
 		ContentLength: int64(len(res.Data)),
 		Headers: gen.InboundMessagesGetAttachment200ResponseHeaders{
 			CacheControl: cacheControl, Pragma: pragma, XContentTypeOptions: "nosniff",
 			ContentDisposition: "attachment; filename*=UTF-8''" + percentEncode(res.Filename),
 		},
 	}, nil
+}
+
+// slotBody is a response body that frees its semaphore slot when the writer closes
+// it. The generated visit code closes the body after it writes the response, also
+// when the write fails or the write timeout ends it. So a slow client holds the
+// slot, and the number of raw messages in memory has a limit (R19).
+type slotBody struct {
+	*bytes.Reader
+	release func()
+}
+
+// Close frees the slot. More than one call is safe.
+func (b *slotBody) Close() error {
+	if b.release != nil {
+		b.release()
+	}
+	return nil
 }
 
 // percentEncode encodes a value as RFC 8187 requires. It keeps the characters

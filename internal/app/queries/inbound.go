@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/techorionai/constellation-platform-go/audit"
@@ -111,10 +112,19 @@ func (r InboundReader) readFailed(ctx context.Context, op, id string, err error)
 func acquire(ctx context.Context, slots chan struct{}) (func(), error) {
 	select {
 	case slots <- struct{}{}:
-		return func() { <-slots }, nil
+		var once sync.Once
+		return func() { once.Do(func() { <-slots }) }, nil
 	case <-ctx.Done():
 		return nil, apperrors.NewUnavailable()
 	}
+}
+
+// InboundRawResult is the raw bytes of an inbound message. The caller holds a slot
+// of the semaphore until it calls Release. It must call Release after it has
+// written the bytes to the client. More than one call is safe.
+type InboundRawResult struct {
+	Data    []byte
+	Release func()
 }
 
 func mapInboundError(err error) error {
@@ -173,18 +183,19 @@ func NewGetInboundRaw(r InboundReader, concurrency int) (*GetInboundRawHandler, 
 
 // Execute returns the raw bytes, or a 404 error. A request waits for a free slot
 // until its context ends, and then it gives a 503 error. The read of the raw bytes
-// starts after the request has a slot.
-func (h *GetInboundRawHandler) Execute(ctx context.Context, q GetInboundRaw) ([]byte, error) {
+// starts after the request has a slot. On success, the slot stays held until the
+// caller calls Release on the result (R19). On an error, the slot is free.
+func (h *GetInboundRawHandler) Execute(ctx context.Context, q GetInboundRaw) (InboundRawResult, error) {
 	release, err := acquire(ctx, h.slots)
 	if err != nil {
-		return nil, err
+		return InboundRawResult{}, err
 	}
-	defer release()
 	raw, err := h.r.Store.Raw(ctx, q.ID)
 	if err := h.r.readThenAudit(ctx, OpInboundGetRaw, q.ID, err); err != nil {
-		return nil, err
+		release()
+		return InboundRawResult{}, err
 	}
-	return raw, nil
+	return InboundRawResult{Data: raw, Release: release}, nil
 }
 
 // GetInboundAttachment reads the decoded bytes of one attachment.
@@ -199,6 +210,9 @@ type InboundAttachmentResult struct {
 	// Filename is the safe file name. It is attachment-<index> if the part has
 	// no name.
 	Filename string
+	// Release frees the slot of the semaphore. The caller must call it after it has
+	// written the data to the client. More than one call is safe.
+	Release func()
 }
 
 // GetInboundAttachmentHandler runs GetInboundAttachment. A semaphore limits the
@@ -229,7 +243,8 @@ func NewGetInboundAttachment(r InboundReader, limits domain.InboundLimits, concu
 // index that the message does not have gives a 404 error with the code
 // attachment_not_found. A request waits for a free slot until its context ends.
 // Then it gives a 503 error. The read of the raw bytes starts after the request has
-// a slot. The audit entry comes after the parse. A parse error that is not a
+// a slot. On success, the slot stays held until the caller calls Release on the
+// result (R19). The audit entry comes after the parse. A parse error that is not a
 // missing attachment gives an internal error, and the request writes no entry.
 func (h *GetInboundAttachmentHandler) Execute(ctx context.Context, q GetInboundAttachment) (InboundAttachmentResult, error) {
 	if q.Index < 0 || q.Index > MaxAttachmentIndex {
@@ -239,7 +254,12 @@ func (h *GetInboundAttachmentHandler) Execute(ctx context.Context, q GetInboundA
 	if err != nil {
 		return InboundAttachmentResult{}, err
 	}
-	defer release()
+	ok := false
+	defer func() {
+		if !ok {
+			release()
+		}
+	}()
 	raw, err := h.r.Store.Raw(ctx, q.ID)
 	if err != nil {
 		return InboundAttachmentResult{}, h.r.readFailed(ctx, OpInboundGetAttachment, q.ID, err)
@@ -260,7 +280,8 @@ func (h *GetInboundAttachmentHandler) Execute(ctx context.Context, q GetInboundA
 	if name == "" {
 		name = fmt.Sprintf("attachment-%d", q.Index)
 	}
-	return InboundAttachmentResult{Data: data, Filename: name}, nil
+	ok = true
+	return InboundAttachmentResult{Data: data, Filename: name, Release: release}, nil
 }
 
 // ListInboundMessages reads a page of inbound messages, newest first.

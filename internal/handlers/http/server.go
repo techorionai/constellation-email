@@ -168,7 +168,7 @@ type Deps struct {
 	// The 4 read operations of the inbound messages.
 	ListInboundMessages  executor.ExecutorWithReturn[queries.ListInboundMessages, queries.ListInboundMessagesResult]
 	GetInboundMessage    executor.ExecutorWithReturn[queries.GetInboundMessage, inbound.Message]
-	GetInboundRaw        executor.ExecutorWithReturn[queries.GetInboundRaw, []byte]
+	GetInboundRaw        executor.ExecutorWithReturn[queries.GetInboundRaw, queries.InboundRawResult]
 	GetInboundAttachment executor.ExecutorWithReturn[queries.GetInboundAttachment, queries.InboundAttachmentResult]
 
 	// Verifier checks the bearer token of each /v1 request. Scopes gives the

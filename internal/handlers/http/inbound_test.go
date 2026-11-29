@@ -340,3 +340,54 @@ func TestU20_ReadAudit(t *testing.T) {
 		t.Errorf("list with a failed audit: status = %d", rec.Code)
 	}
 }
+
+// slowWriter is a client that does not read. Write blocks until release closes.
+type slowWriter struct {
+	*httptest.ResponseRecorder
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (w *slowWriter) Write(b []byte) (int, error) {
+	w.entered <- struct{}{}
+	<-w.release
+	return w.ResponseRecorder.Write(b)
+}
+
+// R19: a slow client keeps its slot of the semaphore until the response is written.
+// With all slots held by slow clients, a new request gets a 503 error and does not
+// read the raw bytes. The slot is free after the write ends.
+func TestSlowClientsHoldTheSlots(t *testing.T) {
+	f := newInboundFixture(t, false)
+	id := f.available(t, hostile, t0)
+	for _, suffix := range []string{"/raw", "/attachments/0"} {
+		release := make(chan struct{})
+		entered := make(chan struct{}, 2)
+		done := make(chan struct{}, 2)
+		for range 2 { // the fixture has 2 slots
+			go func() {
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/inbound-messages/"+id+suffix, nil)
+				req.Header.Set("Authorization", "Bearer inbound")
+				f.h.ServeHTTP(&slowWriter{ResponseRecorder: httptest.NewRecorder(), entered: entered, release: release}, req)
+				done <- struct{}{}
+			}()
+		}
+		<-entered
+		<-entered // both responses are in the write, so both slots are held
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/inbound-messages/"+id+suffix, nil)
+		req.Header.Set("Authorization", "Bearer inbound")
+		rec := httptest.NewRecorder()
+		f.h.ServeHTTP(rec, req)
+		cancel()
+		if rec.Code != 503 {
+			t.Errorf("%s: status with all slots held = %d, want 503", suffix, rec.Code)
+		}
+		close(release)
+		<-done
+		<-done
+		if rec := f.get("inbound", "/v1/inbound-messages/"+id+suffix); rec.Code != 200 {
+			t.Errorf("%s: status after the writes = %d, want 200", suffix, rec.Code)
+		}
+	}
+}
