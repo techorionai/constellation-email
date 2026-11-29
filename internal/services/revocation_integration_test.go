@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	valkeygo "github.com/valkey-io/valkey-go"
 
 	"github.com/techorionai/constellation-email/resources/test/testserver"
 )
@@ -93,5 +94,47 @@ func TestRevocationI8_ListenerCannotReadStream(t *testing.T) {
 	}
 	if srv.Ready() != http.StatusOK {
 		t.Fatalf("readyz = %d", srv.Ready())
+	}
+}
+
+// R8 (issue 10): the Valkey user of the email service cannot consume the stream
+// of the identity service. XREADGROUP and XACK give NOPERM. The listener can
+// still read the stream with XRANGE. A real Valkey server does the check.
+func TestRevocationR8_UserCannotConsumeIdentityStream(t *testing.T) {
+	const stream = "events.stream:identity"
+	ctx := context.Background()
+	admin := env.ValkeyAdmin(t)
+	group := "r8-" + uuid.NewString()
+	if err := admin.Do(ctx, admin.B().XgroupCreate().Key(stream).Group(group).Id("$").Mkstream().Build()).Error(); err != nil {
+		t.Fatalf("make the group as admin: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = admin.Do(ctx, admin.B().XgroupDestroy().Key(stream).Group(group).Build()).Error()
+	})
+	revokeEntry(t, uuid.NewString())
+
+	user, pw := env.NewValkeyACLUser(t)
+	c, err := valkeygo.NewClient(valkeygo.ClientOption{
+		InitAddress: []string{env.ValkeyAddress(t)}, Username: user, Password: pw, DisableCache: true,
+	})
+	if err != nil {
+		t.Fatalf("connect as the email user: %v", err)
+	}
+	t.Cleanup(c.Close)
+
+	err = c.Do(ctx, c.B().Xreadgroup().Group(group, "evil").Count(10).Streams().Key(stream).Id(">").Build()).Error()
+	if err == nil || !strings.Contains(err.Error(), "NOPERM") {
+		t.Fatalf("XREADGROUP as the email user: want NOPERM, got %v", err)
+	}
+	err = c.Do(ctx, c.B().Xack().Key(stream).Group(group).Id("0-1").Build()).Error()
+	if err == nil || !strings.Contains(err.Error(), "NOPERM") {
+		t.Fatalf("XACK as the email user: want NOPERM, got %v", err)
+	}
+	entries, err := c.Do(ctx, c.B().Xrange().Key(stream).Start("-").End("+").Count(10).Build()).AsXRange()
+	if err != nil {
+		t.Fatalf("XRANGE as the email user: %v", err)
+	}
+	if len(entries) == 0 {
+		t.Fatalf("XRANGE as the email user returned no entry")
 	}
 }

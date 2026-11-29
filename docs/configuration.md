@@ -62,7 +62,15 @@ The code sets the audience `email` for the JWT verifier and for the introspectio
 
 ## Valkey
 
-The Valkey user of the service needs the key pattern `~email:*`, the command rule of platform-go, the commands `EVAL` and `EVALSHA` for the lease script of the send queue, the 2 stream selectors of the event producer, and the selector of the audit producer. The provisioner of `constellation-deploy` sets them. The app `email` must be in `audit.apps`.
+The Valkey user of the service needs the key pattern `~email:*`, the command rule of platform-go, the commands `EVAL` and `EVALSHA` for the lease script of the send queue, the 2 event stream selectors, and the selector of the audit producer. The provisioner of `constellation-deploy` sets them. The app `email` must be in `audit.apps`.
+
+The 2 event stream selectors are the text of `ACLSelectors("email", ReadStreams("identity"))` of platform-go v0.17.0:
+
+```txt
+(~events.stream:email +xadd +xtrim) (%R~events.stream:identity +xrange +xinfo|stream)
+```
+
+The first selector lets the service write and trim its own stream only. The second selector gives read access to `events.stream:identity` for the revocation listener. It has `XRANGE` and `XINFO STREAM` only. The service consumes no event stream, so it has no consumer group commands (`XREADGROUP`, `XACK`, and others) on any stream.
 
 ## The client
 

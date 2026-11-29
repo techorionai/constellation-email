@@ -76,7 +76,8 @@ func WithAfterSend(f func(domain.MessageID) bool) Option {
 
 // WithDefaultValkeyUser makes the service connect with the default user of
 // Valkey, which has all rights. Without this option, the service connects with
-// an ACL user that has the key pattern ~email:*, the two stream selectors,
+// an ACL user that has the key pattern ~email:*, the producer selector, the
+// read selector of the identity stream,
 // and the audit producer selector of platform-go, as in production.
 func WithDefaultValkeyUser() Option { return func(s *settings) { s.noACL = true } }
 
