@@ -112,3 +112,56 @@ func TestU11_SESConfigChecks(t *testing.T) {
 		}
 	})
 }
+
+// U15 and U16: the S3 settings of SES receiving. Each error names the variable. A
+// start with no bucket has no stored form. The SMTP provider reads no
+// EMAIL_SES__INBOUND__ value.
+func TestU16_SESInboundConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"S3 timeout of 1 s", map[string]string{"EMAIL_SES__INBOUND__S3_BUCKET": "bkt", "EMAIL_SES__INBOUND__S3_TIMEOUT": "1s"}, "EMAIL_SES__INBOUND__S3_TIMEOUT"},
+		{"S3 timeout of 300 s with a process timeout of 5 min", map[string]string{
+			"EMAIL_SES__INBOUND__S3_BUCKET": "bkt", "EMAIL_SES__INBOUND__S3_TIMEOUT": "300s", "EMAIL_INBOUND__PROCESS_TIMEOUT": "5m",
+		}, "EMAIL_SES__INBOUND__S3_TIMEOUT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setSES(t)
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			err := loadAndValidate()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want the variable %s", err, tc.want)
+			}
+		})
+	}
+	t.Run("ses with inbound on and no bucket", func(t *testing.T) {
+		setSES(t)
+		t.Setenv("EMAIL_INBOUND__ENABLED", "true")
+		t.Setenv("EMAIL_DATABASE__MAX_CONNS", "20")
+		if err := loadAndValidate(); err != nil {
+			t.Fatalf("a start with no bucket must be valid: %v", err)
+		}
+	})
+	t.Run("ses with a bucket", func(t *testing.T) {
+		setSES(t)
+		t.Setenv("EMAIL_INBOUND__ENABLED", "true")
+		t.Setenv("EMAIL_DATABASE__MAX_CONNS", "20")
+		t.Setenv("EMAIL_SES__INBOUND__S3_BUCKET", "bkt")
+		if err := loadAndValidate(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("smtp reads no S3 value", func(t *testing.T) {
+		setRequired(t)
+		t.Setenv("EMAIL_SES__INBOUND__S3_BUCKET", "bkt")
+		t.Setenv("EMAIL_SES__INBOUND__S3_TIMEOUT", "1s")
+		t.Setenv("EMAIL_SES__REGION", "")
+		if err := loadAndValidate(); err != nil {
+			t.Fatalf("the SMTP start must not read EMAIL_SES__ values: %v", err)
+		}
+	})
+}

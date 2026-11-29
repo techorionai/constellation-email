@@ -94,7 +94,8 @@ func Run(t *testing.T, h Harness) {
 	ctx := context.Background()
 	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-	t.Run("S1_duplicate_insert", func(t *testing.T) {
+	// S1: duplicate_insert
+	t.Run("duplicate_insert", func(t *testing.T) {
 		s := h.New(t)
 		insert(t, s, "dup-1", t0)
 		ok, err := s.Insert(ctx, inbound.New{ID: newID(), Receipt: newReceipt("dup-1", t0), Now: t0})
@@ -107,7 +108,8 @@ func Run(t *testing.T, h Harness) {
 		}
 	})
 
-	t.Run("S2_claim_from_two_callers", func(t *testing.T) {
+	// S2: claim_from_two_callers
+	t.Run("claim_from_two_callers", func(t *testing.T) {
 		s := h.New(t)
 		id := insert(t, s, "claim-1", t0)
 		var wg sync.WaitGroup
@@ -144,7 +146,8 @@ func Run(t *testing.T, h Harness) {
 		}
 	})
 
-	t.Run("S3_claim_not_due", func(t *testing.T) {
+	// S3: claim_not_due
+	t.Run("claim_not_due", func(t *testing.T) {
 		s := h.New(t)
 		insert(t, s, "future-1", t0.Add(time.Hour))
 		if _, err := s.Claim(ctx, t0, time.Minute); !errors.Is(err, inbound.ErrNoWork) {
@@ -152,7 +155,8 @@ func Run(t *testing.T, h Harness) {
 		}
 	})
 
-	t.Run("S4_store_with_fencing_token", func(t *testing.T) {
+	// S4: store_with_fencing_token
+	t.Run("store_with_fencing_token", func(t *testing.T) {
 		s := h.New(t)
 		id := insert(t, s, "fence-1", t0)
 		old := claim(t, s, t0, time.Minute)
@@ -177,7 +181,8 @@ func Run(t *testing.T, h Harness) {
 		}
 	})
 
-	t.Run("S5_fail_with_each_code", func(t *testing.T) {
+	// S5: fail_with_each_code
+	t.Run("fail_with_each_code", func(t *testing.T) {
 		for _, code := range []string{
 			domain.InboundFetchFailed, domain.InboundContentNotFound, domain.InboundTooLarge,
 			domain.InboundContentRefused, domain.InboundUnreadable, domain.InboundVirusDetected,
@@ -198,7 +203,8 @@ func Run(t *testing.T, h Harness) {
 		}
 	})
 
-	t.Run("S6_list_shows_available_only", func(t *testing.T) {
+	// S6: list_shows_available_only
+	t.Run("list_shows_available_only", func(t *testing.T) {
 		s := h.New(t)
 		insert(t, s, "l-pending", t0)
 		insert(t, s, "l-failed", t0)
@@ -219,7 +225,8 @@ func Run(t *testing.T, h Harness) {
 		}
 	})
 
-	t.Run("S7_list_order_and_pages", func(t *testing.T) {
+	// S7: list_order_and_pages
+	t.Run("list_order_and_pages", func(t *testing.T) {
 		s := h.New(t)
 		times := []time.Time{t0, t0.Add(time.Second), t0.Add(time.Second), t0.Add(2 * time.Second), t0.Add(3 * time.Second)}
 		for i, at := range times {
@@ -265,7 +272,8 @@ func Run(t *testing.T, h Harness) {
 		}
 	})
 
-	t.Run("S8_get_not_visible", func(t *testing.T) {
+	// S8: get_not_visible
+	t.Run("get_not_visible", func(t *testing.T) {
 		s := h.New(t)
 		insert(t, s, "g-pending", t0)
 		insert(t, s, "g-failed", t0)

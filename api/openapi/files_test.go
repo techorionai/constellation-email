@@ -12,15 +12,15 @@ import (
 )
 
 // U4: the embedded manifest and the embedded event type registration load with
-// the checks of platform-go. The manifest has 9 permissions and 3 roles. The
+// the checks of platform-go. The manifest has 10 permissions and 4 roles. The
 // roles viewer and admin have email:message:read_all. The role sender does not.
-// The registration has 6 event types.
+// The registration has 7 event types.
 func TestU4_EmbeddedFiles(t *testing.T) {
 	perms, err := manifest.Load(openapi.Files, openapi.EmailManifestPath)
 	if err != nil {
 		t.Fatalf("manifest.Load: %v", err)
 	}
-	if perms.App != "email" || len(perms.Permissions) != 9 || len(perms.DefaultRoles) != 3 {
+	if perms.App != "email" || len(perms.Permissions) != 10 || len(perms.DefaultRoles) != 4 {
 		t.Fatalf("manifest = %+v", perms)
 	}
 	const readAll = "email:message:read_all"
@@ -40,7 +40,7 @@ func TestU4_EmbeddedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("eventtypes.Load: %v", err)
 	}
-	if reg.App != "email" || reg.Source != "/email" || len(reg.EventTypes) != 6 {
+	if reg.App != "email" || reg.Source != "/email" || len(reg.EventTypes) != 7 {
 		t.Fatalf("registration: app = %q, source = %q, types = %v", reg.App, reg.Source, reg.Types())
 	}
 }

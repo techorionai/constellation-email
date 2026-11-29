@@ -231,7 +231,7 @@ func (s *Inbound) List(_ context.Context, f inbound.Filter, after *inbound.Curso
 		if f.To != nil && !r.receivedAt.Before(*f.To) {
 			continue
 		}
-		if after != nil && !(r.receivedAt.Before(after.ReceivedAt) || (r.receivedAt.Equal(after.ReceivedAt) && r.id < after.ID)) {
+		if after != nil && !r.receivedAt.Before(after.ReceivedAt) && (!r.receivedAt.Equal(after.ReceivedAt) || r.id >= after.ID) {
 			continue
 		}
 		rows = append(rows, r)
