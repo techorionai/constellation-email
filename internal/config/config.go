@@ -237,7 +237,7 @@ func (c Config) Validate() error {
 		errs = append(errs, fmt.Errorf("%sAUTH__INTROSPECT__CACHE_TTL: must be from %s to %s", Prefix, MinIntrospectCacheTTL, MaxIntrospectCacheTTL))
 	}
 	if err := c.Auth.Introspect.Revocation.Validate(); err != nil {
-		errs = append(errs, fmt.Errorf("%sAUTH__INTROSPECT__REVOCATION__POLL_INTERVAL: must be from 200ms to 10s", Prefix))
+		errs = append(errs, fmt.Errorf("%sAUTH__INTROSPECT__REVOCATION__POLL_INTERVAL: %w", Prefix, err))
 	}
 	for _, j := range []struct {
 		name string
