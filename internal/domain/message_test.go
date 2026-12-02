@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"gopkg.in/yaml.v3"
 
 	"github.com/techorionai/constellation-email/internal/domain"
 )
@@ -386,25 +387,45 @@ func TestU16_EventDataMatchesSchema(t *testing.T) {
 	}
 }
 
-// U6: the subject of each event matches the subject pattern of the event models in
-// the OpenAPI file.
+// U6: the subject of each event matches the subject pattern of each event model in
+// the OpenAPI file. The test reads the pattern of each event model from the file.
 func TestU6_EventSubjectsMatchOpenAPIPatterns(t *testing.T) {
 	raw, err := os.ReadFile("../../api/openapi/Constellation.Email.openapi.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := string(raw)
+	var spec struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Pattern string `yaml:"pattern"`
+				} `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &spec); err != nil {
+		t.Fatal(err)
+	}
 	const uuid = "0198a1b2-0000-7000-8000-000000000001"
-	for _, c := range []struct{ pattern, subject string }{
-		{"^messages/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", domain.MessageEvent{MessageID: uuid}.Subject()},
-		{"^inbound-messages/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", domain.InboundSubject(uuid)},
-	} {
-		if !strings.Contains(spec, "pattern: "+c.pattern) {
-			t.Errorf("the OpenAPI file has no pattern %s", c.pattern)
+	checked := 0
+	for name, sch := range spec.Components.Schemas {
+		pattern := sch.Properties["subject"].Pattern
+		var subject string
+		switch {
+		case strings.HasPrefix(pattern, "^messages/"):
+			subject = domain.MessageEvent{MessageID: uuid}.Subject()
+		case strings.HasPrefix(pattern, "^inbound-messages/"):
+			subject = domain.InboundSubject(uuid)
+		default:
+			continue
 		}
-		if !regexp.MustCompile(c.pattern).MatchString(c.subject) {
-			t.Errorf("the subject %q does not match %s", c.subject, c.pattern)
+		checked++
+		if !regexp.MustCompile(pattern).MatchString(subject) {
+			t.Errorf("%s: the subject %q does not match %s", name, subject, pattern)
 		}
+	}
+	if checked != 7 {
+		t.Fatalf("checked %d event models, want 7", checked)
 	}
 }
 

@@ -121,10 +121,8 @@ func TestMessageIDHeaderI1_I2_I4_I5_SMTP(t *testing.T) {
 	assertMessageSchema(t, first.Body)
 	var m sentMessage
 	first.JSON(t, &m)
-	if m.Status == "queued" { // I2
-		if _, ok := keys(t, first.Body)["messageIdHeader"]; ok {
-			t.Fatalf("the 202 response has messageIdHeader: %s", first.Body)
-		}
+	if _, ok := keys(t, first.Body)["messageIdHeader"]; ok { // I2
+		t.Fatalf("the 202 response has messageIdHeader: %s", first.Body)
 	}
 	got := env.Mailpit.WaitForSubject(t, subject, 1, 30*time.Second)
 	want := headerOf(t, got[0].Raw)
@@ -172,19 +170,17 @@ func TestMessageIDHeaderI1_I2_I4_I5_SMTP(t *testing.T) {
 	}
 }
 
-// I3: a send with the SES adapter. The API value equals the stored value of the
-// send result.
+// I3: a send with the SES adapter. The API value equals the Message-ID header that
+// the adapter gives for the provider message ID of the send result. The emulator
+// uses the provider message ID as the whole Message-ID.
 func TestMessageIDHeaderI3_SES(t *testing.T) {
 	s := startSES(t)
-	m, _ := s.send(t)
-	var stored string
-	if err := s.srv.Pool(t).QueryRow(t.Context(), `SELECT message_id_header FROM messages WHERE id = $1`, m.ID).Scan(&stored); err != nil || stored == "" {
-		t.Fatalf("the stored header: %q, %v", stored, err)
-	}
+	m, providerID := s.send(t)
+	want := "<" + providerID + ">"
 	resp := s.srv.Do(t, http.MethodGet, "/v1/messages/"+m.ID, senderToken(t), nil)
 	assertMessageSchema(t, resp.Body)
-	if h := headerValue(t, resp.Body); h != stored {
-		t.Fatalf("messageIdHeader = %q, stored = %q", h, stored)
+	if h := headerValue(t, resp.Body); h != want {
+		t.Fatalf("messageIdHeader = %q, want %q", h, want)
 	}
 }
 
