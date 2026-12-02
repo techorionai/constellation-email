@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/mail"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -381,6 +382,28 @@ func TestU16_EventDataMatchesSchema(t *testing.T) {
 		}
 		if e.Subject() != "messages/"+string(id) {
 			t.Errorf("subject = %q", e.Subject())
+		}
+	}
+}
+
+// U6: the subject of each event matches the subject pattern of the event models in
+// the OpenAPI file.
+func TestU6_EventSubjectsMatchOpenAPIPatterns(t *testing.T) {
+	raw, err := os.ReadFile("../../api/openapi/Constellation.Email.openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := string(raw)
+	const uuid = "0198a1b2-0000-7000-8000-000000000001"
+	for _, c := range []struct{ pattern, subject string }{
+		{"^messages/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", domain.MessageEvent{MessageID: uuid}.Subject()},
+		{"^inbound-messages/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", domain.InboundSubject(uuid)},
+	} {
+		if !strings.Contains(spec, "pattern: "+c.pattern) {
+			t.Errorf("the OpenAPI file has no pattern %s", c.pattern)
+		}
+		if !regexp.MustCompile(c.pattern).MatchString(c.subject) {
+			t.Errorf("the subject %q does not match %s", c.subject, c.pattern)
 		}
 	}
 }

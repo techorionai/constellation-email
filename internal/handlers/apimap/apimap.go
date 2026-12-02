@@ -90,6 +90,13 @@ func Message(m domain.Message) (gen.Message, error) {
 		key := m.TemplateKey
 		out.TemplateKey = &key
 	}
+	// The header is present only after the provider accepted the message. A stored
+	// header with no acceptance, for example after a full rejection at RCPT, gives
+	// no field. The value is the stored value, with no fallback.
+	if m.MessageIDHeader != "" && m.SentAt != nil {
+		header := m.MessageIDHeader
+		out.MessageIdHeader = &header
+	}
 	return out, nil
 }
 
