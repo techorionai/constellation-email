@@ -413,7 +413,7 @@
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "Data of the event `email.inbound.received`. The service stored and parsed an inbound message.\nThe service publishes the event only for a message that it stored and parsed, and that has no virus verdict `fail`.\nThe data has no address, no subject, no header value, no `Message-ID`, and no content.\nA consumer reads the message with `InboundMessages_get` and the scope `email:inbound:read`.",
+        "description": "Data of the event `email.inbound.received`. The service stored and parsed an inbound message.\nThe service publishes the event only for a message that it stored and parsed, and that has no virus verdict `fail`.\nThe service publishes the event for each virus verdict other than `fail`. A consumer checks `verdicts.virus` after it reads the message.\nThe data has no address, no subject, no header value, no `Message-ID`, and no content.\nA consumer reads the message with `InboundMessages_get` and the scope `email:inbound:read`.",
         "properties": {
           "attachmentCount": {
             "description": "Number of attachments.",
@@ -473,7 +473,7 @@
           "not": {}
         }
       },
-      "description": "The service stored and parsed an inbound message. The service gives no event for a message that it cannot copy or parse, or that has the virus verdict `fail`.",
+      "description": "The service stored and parsed an inbound message. The service gives no event for a message that it cannot copy or parse, or that has the virus verdict `fail`. The service publishes the event for each other virus verdict, so a consumer checks `verdicts.virus`.",
       "type": "email.inbound.received"
     }
   ],

@@ -7,12 +7,14 @@ import (
 	"mime"
 	"net/mail"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"gopkg.in/yaml.v3"
 
 	"github.com/techorionai/constellation-email/internal/domain"
 )
@@ -382,6 +384,48 @@ func TestU16_EventDataMatchesSchema(t *testing.T) {
 		if e.Subject() != "messages/"+string(id) {
 			t.Errorf("subject = %q", e.Subject())
 		}
+	}
+}
+
+// U6: the subject of each event matches the subject pattern of each event model in
+// the OpenAPI file. The test reads the pattern of each event model from the file.
+func TestU6_EventSubjectsMatchOpenAPIPatterns(t *testing.T) {
+	raw, err := os.ReadFile("../../api/openapi/Constellation.Email.openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Pattern string `yaml:"pattern"`
+				} `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &spec); err != nil {
+		t.Fatal(err)
+	}
+	const uuid = "0198a1b2-0000-7000-8000-000000000001"
+	checked := 0
+	for name, sch := range spec.Components.Schemas {
+		pattern := sch.Properties["subject"].Pattern
+		var subject string
+		switch {
+		case strings.HasPrefix(pattern, "^messages/"):
+			subject = domain.MessageEvent{MessageID: uuid}.Subject()
+		case strings.HasPrefix(pattern, "^inbound-messages/"):
+			subject = domain.InboundSubject(uuid)
+		default:
+			continue
+		}
+		checked++
+		if !regexp.MustCompile(pattern).MatchString(subject) {
+			t.Errorf("%s: the subject %q does not match %s", name, subject, pattern)
+		}
+	}
+	if checked != 7 {
+		t.Fatalf("checked %d event models, want 7", checked)
 	}
 }
 

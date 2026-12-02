@@ -32,7 +32,7 @@ A rejection of one recipient has the kind `mailbox_gone`, `permanent`, or `trans
 
 ## Message-ID
 
-The service sets `Message-ID` to `<message-id@from-domain>` with the UUID of the message. The value is the same for each attempt. A provider can replace it, and Amazon SES does. The result of the adapter gives the value that the provider sent, and the service keeps it in the column `message_id_header`. A receiver and the later threading use the stored value.
+The service sets `Message-ID` to `<message-id@from-domain>` with the UUID of the message. The value is the same for each attempt. A provider can replace it, and Amazon SES does. The result of the adapter gives the value that the provider sent, and the service keeps it in the column `message_id_header`. A receiver and the later threading use the stored value. The API gives the stored value as `messageIdHeader` of the `Message` after the provider accepted the message.
 
 ## The contract test suite
 

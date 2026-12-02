@@ -826,6 +826,12 @@ type Message struct {
 	// Id ID of the message.
 	Id ResourceId `json:"id"`
 
+	// MessageIdHeader Value of the `Message-ID` header that the provider sent.
+	// The field is present after the provider accepted the message for one or more recipients, at the same time as `sentAt`. Before that, the field is absent.
+	// A provider can replace the header that the service made. Thus a consumer must use this value and not make its own.
+	// A sender that keeps this value can match it with `In-Reply-To` of an inbound reply.
+	MessageIdHeader *MessageIdText `json:"messageIdHeader,omitempty"`
+
 	// Recipients Recipients of the message.
 	Recipients []MessageRecipient `json:"recipients"`
 

@@ -55,4 +55,7 @@ func TestContractsVersion(t *testing.T) {
 	if !strings.HasPrefix(v, "v") || strings.Count(v, ".") != 2 {
 		t.Fatalf("CONTRACTS_VERSION = %q", v)
 	}
+	if v != "v0.19.0" { // U1
+		t.Fatalf("CONTRACTS_VERSION = %q, want v0.19.0", v)
+	}
 }

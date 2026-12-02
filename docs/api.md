@@ -113,6 +113,8 @@ A render writes each part into a writer with a limit: 998 characters for the sub
 
 `Messages_send` accepts a message and puts it in a queue. The response is 202 with the `Message`. The status is `queued`, or `suppressed` if each recipient has a suppression. The service sends the message later. The caller reads the status with `Messages_get`.
 
+The `Message` has the field `messageIdHeader`. Its value is the `Message-ID` header that the provider sent. The field is present after the provider accepted the message, at the same time as `sentAt`. Before that, and for a message that no provider accepted, the field is absent. A caller uses the value for threading. The field is in the responses of `Messages_send` (also a replay), `Messages_get`, and `Messages_list`.
+
 ### The send request
 
 - The body has `template` or `content`. A body with both, or with neither, gives 400 `invalid_request`. A list `to`, `cc`, or `bcc` of more than 50 addresses also gives 400, because the schema of the contract has this limit.
