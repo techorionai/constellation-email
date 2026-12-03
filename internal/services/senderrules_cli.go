@@ -45,6 +45,7 @@ func withSenderRules(ctx context.Context, cfg config.SenderRulesCLI, fn func(h s
 		return fmt.Errorf("make the audit writer: %w", err)
 	}
 	tx := txpg.NewTransactor(db.Pool)
+	// The process runs one command and exits, so the refused limiter has no state to share between calls.
 	refusals, err := commands.NewRefusals(commands.RefusalsDeps{
 		Tx: tx, Writer: writer, Limiter: commands.NewRefusedLimiter(config.DefaultRefusedLimitPerMinute, nil),
 	})

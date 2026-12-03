@@ -3,10 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/techorionai/constellation-email/internal/app/commands"
+	apperrors "github.com/techorionai/constellation-email/internal/common/errors"
 )
 
 // U6: the healthcheck command exits 0 for a ready server, and 1 for a server
@@ -92,6 +96,24 @@ func TestSenderRulesUsage(t *testing.T) {
 		}
 		if !strings.Contains(stderr.String(), "usage:") {
 			t.Fatalf("%v: stderr = %q", args, stderr.String())
+		}
+	}
+}
+
+// TestSenderRuleError gives the text of each error type to the operator.
+func TestSenderRuleError(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"validation with fields": {&apperrors.ValidationError{Code: "validation_failed", Fields: []apperrors.FieldError{{Field: "value", Message: "bad"}, {Field: "kind", Message: "worse"}}}, "validation_failed (value: bad, kind: worse)"},
+		"validation no fields":   {&apperrors.ValidationError{Code: "validation_failed"}, "validation_failed"},
+		"not found":              {apperrors.NewNotFound(commands.CodeSenderRuleNotFound, "x"), "the rule is not found"},
+		"other problem":          {apperrors.NewConflict("other", "the detail"), "the detail"},
+		"plain error":            {errors.New("boom"), "boom"},
+	} {
+		if got := senderRuleError(tc.err); got != tc.want {
+			t.Errorf("%s: got %q, want %q", name, got, tc.want)
 		}
 	}
 }

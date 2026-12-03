@@ -188,3 +188,36 @@ func TestSenderRulesCLI_I7_Send(t *testing.T) {
 		t.Fatalf("send after the rule: status = %d, body = %s", resp.Status, resp.Body)
 	}
 }
+
+// R4: two creates of the same rule at the same time. Both succeed, one row
+// exists, and both calls give the same rule ID. The loser takes the duplicate
+// path or the lookup path, depending on the timing.
+func TestSenderRulesCLI_ConcurrentCreate(t *testing.T) {
+	db := env.NewDB(t)
+	cli := rulesCLI(db)
+	in := domain.NewSenderRuleInput{App: "helpdesk", Kind: "domain", Value: "example.org"}
+	type result struct {
+		rule domain.SenderRule
+		err  error
+	}
+	results := make(chan result, 2)
+	start := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-start
+			rule, _, err := services.CreateSenderRule(context.Background(), cli, in)
+			results <- result{rule, err}
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil {
+		t.Fatalf("errors = %v, %v", first.err, second.err)
+	}
+	if first.rule.ID != second.rule.ID {
+		t.Fatalf("IDs differ: %s, %s", first.rule.ID, second.rule.ID)
+	}
+	if got := ruleCount(t, db, "helpdesk"); got != 1 {
+		t.Fatalf("rows = %d, want 1", got)
+	}
+}
