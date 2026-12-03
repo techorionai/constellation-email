@@ -19,6 +19,27 @@ email secrets delete smtp/password
 
 If `EMAIL_SMTP__USERNAME` is set and the secret does not exist, the start fails. The error names the secret and the command.
 
+## Sender rules
+
+An operator can manage sender rules with the binary. The subcommands use the same application commands as the API, so the same checks and audit entries apply. They need only the `EMAIL_DATABASE__` variables. They run the migrations first.
+
+```sh
+docker compose run --rm -T email sender-rules create --app helpdesk --kind address --value support@example.com
+docker compose run --rm -T email sender-rules list [--app helpdesk]
+docker compose run --rm -T email sender-rules delete --id <uuid>
+```
+
+| Subcommand | Output on stdout | Exit codes |
+| ---------- | ---------------- | ---------- |
+| `sender-rules create --app A --kind K --value V` | `created <id>` or `exists <id>` | 0 success or exists. 1 validation error or other error. 2 usage error. |
+| `sender-rules list [--app A]` | One line for each rule: `<id> <app> <kind> <value>` | 0 success. 1 error. 2 usage error. |
+| `sender-rules delete --id <uuid>` | `deleted` | 0 success. 1 rule not found or other error. 2 usage error. |
+
+- A rule that exists is not an error. The `create` subcommand prints `exists <id>` and exits 0. It writes no audit entry for the duplicate.
+- The `list` subcommand reads all pages. With no `--app`, it prints the rules of all apps.
+- Each change writes an audit entry with the actor `operator` and `details.origin` `cli`. The entry reaches the audit stream when an email instance runs.
+- The `docker compose run` form starts the dependencies of the email service. Add `--no-deps` for a stack that runs.
+
 ## The queue
 
 The service keeps each message in PostgreSQL. PostgreSQL has the state. A Valkey sorted set (`email:sendq`) has the IDs of the messages and the time when each is due. Valkey has no backup, so a lost key loses no message: the reconcile job puts the IDs back.

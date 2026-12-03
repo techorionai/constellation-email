@@ -397,3 +397,18 @@ func LoadSecretsCLI() (SecretsCLI, error) {
 	}
 	return cfg, nil
 }
+
+// SenderRulesCLI is the config of the sender-rules subcommands of the binary.
+// The subcommands need the database only.
+type SenderRulesCLI struct {
+	Database clientpg.Config `envPrefix:"DATABASE__"`
+}
+
+// LoadSenderRulesCLI reads the environment for the sender-rules subcommands.
+func LoadSenderRulesCLI() (SenderRulesCLI, error) {
+	var cfg SenderRulesCLI
+	if err := platformconfig.Load(Prefix, &cfg); err != nil {
+		return SenderRulesCLI{}, err
+	}
+	return cfg, nil
+}

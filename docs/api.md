@@ -99,6 +99,8 @@ A render writes each part into a writer with a limit: 998 characters for the sub
 
 ## Sender rules
 
+- An operator can also manage rules with the `sender-rules` subcommands of the binary. See `docs/operations.md`. Their audit entries have the actor `operator` and `details.origin` `cli`.
+
 - A rule has an `app`, a `kind` (`domain` or `address`), and a `value`. The service changes the value to lower case before it checks and stores it.
 - A rule of the kind `domain` has a domain with no `@`. A rule of the kind `address` has a full address. A value that does not agree with its kind gives 422 `validation_failed`.
 - A domain must be in ASCII form. A Unicode domain gives 422 `validation_failed`. Send the IDNA ASCII form (`xn--`).

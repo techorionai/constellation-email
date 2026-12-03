@@ -30,8 +30,8 @@ Each change of an admin resource writes one audit entry in the transaction of th
 | `email:template:create` | `template` | `key` |
 | `email:template:update` | `template` | `templateId`, `changedFields` |
 | `email:template:delete` | `template` | `templateId`, `key` |
-| `email:sender_rule:create` | `sender_rule` | `ruleId`, `app`, `kind`, and `value` only for the kind `domain` |
-| `email:sender_rule:delete` | `sender_rule` | `ruleId`, `app`, `kind`, and `value` only for the kind `domain` |
+| `email:sender_rule:create` | `sender_rule` | `ruleId`, `app`, `kind`, and `value` only for the kind `domain`. `origin` `cli` for a subcommand |
+| `email:sender_rule:delete` | `sender_rule` | `ruleId`, `app`, `kind`, and `value` only for the kind `domain`. `origin` `cli` for a subcommand |
 | `email:suppression:create` | `suppression` | `suppressionId`, `reason` |
 | `email:suppression:delete` | `suppression` | `suppressionId`, `reason` |
 | `email:message:send` | `message` | `messageId`, `recipientCount`, `suppressedCount`, and `templateKey` for a template send |

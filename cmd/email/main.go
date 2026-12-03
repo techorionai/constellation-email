@@ -6,6 +6,9 @@
 //	email healthcheck   Exit 0 if /readyz of the admin port is 200.
 //	email secrets put <name>      Store a secret. The value is on the standard input.
 //	email secrets delete <name>   Delete a secret.
+//	email sender-rules create --app <app> --kind <domain|address> --value <value>
+//	email sender-rules list [--app <app>]
+//	email sender-rules delete --id <uuid>
 package main
 
 import (
@@ -40,6 +43,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "healthcheck":
 		return runHealthcheck(stdout, stderr)
+	case "sender-rules":
+		return runSenderRules(args[1:], stdout, stderr)
 	case "secrets":
 		return runSecrets(args[1:], os.Stdin, stdout, stderr)
 	default:
