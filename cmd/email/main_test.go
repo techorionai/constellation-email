@@ -71,3 +71,27 @@ func TestSecretsNeedConfig(t *testing.T) {
 		t.Fatalf("output = %q %q", stdout.String(), stderr.String())
 	}
 }
+
+// U1, U2, and U3: a wrong call of sender-rules gives the usage text and exit
+// code 2. No config is loaded.
+func TestSenderRulesUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"sender-rules"},
+		{"sender-rules", "nope"},
+		{"sender-rules", "create", "--kind", "address", "--value", "a@b.c"},
+		{"sender-rules", "create", "--app", "x", "--value", "a@b.c"},
+		{"sender-rules", "create", "--app", "x", "--kind", "address"},
+		{"sender-rules", "create", "--app", "x", "--kind", "address", "--value", "a@b.c", "--extra", "1"},
+		{"sender-rules", "list", "--bad"},
+		{"sender-rules", "delete"},
+		{"sender-rules", "delete", "--id", "not-a-uuid"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if got := run(args, &stdout, &stderr); got != 2 {
+			t.Fatalf("%v: exit code = %d, want 2", args, got)
+		}
+		if !strings.Contains(stderr.String(), "usage:") {
+			t.Fatalf("%v: stderr = %q", args, stderr.String())
+		}
+	}
+}

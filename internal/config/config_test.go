@@ -181,3 +181,13 @@ func TestU15_InboundConfig(t *testing.T) {
 		t.Fatalf("defaults = %+v, retention = %s", cfg.Inbound, cfg.InboundMessageRetentionPeriod())
 	}
 }
+
+// U4: the config of the sender-rules subcommands needs the database variables
+// only. It does not need the secrets or the SMTP variables.
+func TestU4_SenderRulesCLIConfig(t *testing.T) {
+	t.Setenv("EMAIL_DATABASE__URL", "postgres://u:p@localhost:5432/db")
+	t.Setenv("EMAIL_DATABASE__NAME", "db")
+	if _, err := config.LoadSenderRulesCLI(); err != nil {
+		t.Fatalf("LoadSenderRulesCLI: %v", err)
+	}
+}

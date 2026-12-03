@@ -36,10 +36,13 @@ func (d SenderRuleDeps) failure(ctx context.Context, err error) error {
 // ruleDetails gives the details of the audit entry of a rule. The value is an
 // address for the kind address, and an address is personal data. Thus the
 // details have the value only for the kind domain.
-func ruleDetails(r domain.SenderRule) map[string]any {
+func ruleDetails(r domain.SenderRule, origin string) map[string]any {
 	d := map[string]any{"ruleId": r.ID, "app": r.App, "kind": r.Kind}
 	if r.Kind == domain.KindDomain {
 		d["value"] = r.Value
+	}
+	if origin != "" {
+		d["origin"] = origin
 	}
 	return d
 }
@@ -49,6 +52,9 @@ type CreateSenderRule struct {
 	Input domain.NewSenderRuleInput
 	// Principal is the caller.
 	Principal auth.Principal
+	// Origin tells where the call comes from, for example "cli". It goes in the
+	// details of the audit entry. It is empty for the API.
+	Origin string
 }
 
 // CreateSenderRuleHandler runs CreateSenderRule.
@@ -96,7 +102,7 @@ func (h *CreateSenderRuleHandler) Execute(ctx context.Context, cmd CreateSenderR
 			Action:  ActionSenderRuleCreate,
 			Target:  &audit.Target{Type: TargetSenderRule, ID: r.ID},
 			Summary: "Sender rule created",
-			Details: ruleDetails(r),
+			Details: ruleDetails(r, cmd.Origin),
 			Time:    now,
 		})
 	}, transaction.Name("create_sender_rule"))
@@ -117,6 +123,9 @@ type DeleteSenderRule struct {
 	ID string
 	// Principal is the caller.
 	Principal auth.Principal
+	// Origin tells where the call comes from, for example "cli". It goes in the
+	// details of the audit entry. It is empty for the API.
+	Origin string
 }
 
 // DeleteSenderRuleHandler runs DeleteSenderRule.
@@ -141,7 +150,7 @@ func (h *DeleteSenderRuleHandler) Execute(ctx context.Context, cmd DeleteSenderR
 			Action:  ActionSenderRuleDelete,
 			Target:  &audit.Target{Type: TargetSenderRule, ID: r.ID},
 			Summary: "Sender rule deleted",
-			Details: ruleDetails(r),
+			Details: ruleDetails(r, cmd.Origin),
 			Time:    timestamp(h.d.Now),
 		})
 	}, transaction.Name("delete_sender_rule"))

@@ -390,3 +390,40 @@ func TestRefusedLimiter(t *testing.T) {
 		t.Fatal("a new window must allow an entry")
 	}
 }
+
+// U5: the create and delete commands add details.origin only if Origin is set.
+func TestU5_RuleOrigin(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	cli, err := f.createRule.Execute(ctx, commands.CreateSenderRule{
+		Input: domain.NewSenderRuleInput{App: "helpdesk", Kind: domain.KindDomain, Value: "cli.example.com"}, Origin: "cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := f.createRule.Execute(ctx, commands.CreateSenderRule{
+		Input: domain.NewSenderRuleInput{App: "helpdesk", Kind: domain.KindDomain, Value: "api.example.com"}, Principal: admin,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.deleteRule.Execute(ctx, commands.DeleteSenderRule{ID: cli.ID, Origin: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.deleteRule.Execute(ctx, commands.DeleteSenderRule{ID: api.ID, Principal: admin}); err != nil {
+		t.Fatal(err)
+	}
+	entries := f.audit.Entries()
+	if len(entries) != 4 {
+		t.Fatalf("entries = %d, want 4", len(entries))
+	}
+	for i, wantOrigin := range []string{"cli", "", "cli", ""} {
+		got, has := entries[i].Details["origin"]
+		if wantOrigin == "" && has {
+			t.Errorf("entry %d: origin = %v, want no key", i, got)
+		}
+		if wantOrigin != "" && got != wantOrigin {
+			t.Errorf("entry %d: origin = %v, want %q", i, got, wantOrigin)
+		}
+	}
+}
