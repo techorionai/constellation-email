@@ -5,9 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os/signal"
 	"strings"
-	"syscall"
 
 	"github.com/google/uuid"
 
@@ -19,9 +17,10 @@ import (
 )
 
 const senderRulesUsage = `usage:
-  email sender-rules create --app <app> --kind <domain|address> --value <value>
-  email sender-rules list [--app <app>]
-  email sender-rules delete --id <uuid>`
+  email sender-rules create [--timeout <duration>] --app <app> --kind <domain|address> --value <value>
+  email sender-rules list [--timeout <duration>] [--app <app>]
+  email sender-rules delete [--timeout <duration>] --id <uuid>
+--timeout is from 1s to 10m. The default is 60s.`
 
 // runSenderRules runs the subcommands "sender-rules create", "sender-rules list",
 // and "sender-rules delete". They use the same application commands as the API.
@@ -38,6 +37,7 @@ func runSenderRules(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("sender-rules "+action, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var app, kind, value, id string
+	timeout := timeoutFlag(fs)
 	switch action {
 	case "create":
 		fs.StringVar(&app, "app", "", "")
@@ -51,6 +51,9 @@ func runSenderRules(args []string, stdout, stderr io.Writer) int {
 		return usage()
 	}
 	if err := fs.Parse(rest); err != nil || fs.NArg() != 0 {
+		return usage()
+	}
+	if !checkTimeout(*timeout) {
 		return usage()
 	}
 	switch action {
@@ -70,33 +73,52 @@ func runSenderRules(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "config error: %v\n", err)
 		return 1
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	switch action {
-	case "create":
-		rule, existed, err := services.CreateSenderRule(ctx, cfg, domain.NewSenderRuleInput{App: app, Kind: kind, Value: value})
-		if err != nil {
-			return failSenderRules(stderr, "create", err)
-		}
-		word := "created"
-		if existed {
-			word = "exists"
-		}
-		_, _ = fmt.Fprintf(stdout, "%s %s\n", word, rule.ID)
-	case "list":
-		rules, err := services.ListSenderRules(ctx, cfg, app)
-		if err != nil {
-			return failSenderRules(stderr, "list", err)
-		}
-		for _, r := range rules {
-			_, _ = fmt.Fprintf(stdout, "%s %s %s %s\n", r.ID, r.App, r.Kind, r.Value)
-		}
-	case "delete":
-		if err := services.DeleteSenderRule(ctx, cfg, id); err != nil {
-			return failSenderRules(stderr, "delete", err)
-		}
-		_, _ = fmt.Fprintln(stdout, "deleted")
+	cfg.Database, err = config.WithCLILimits(cfg.Database, *timeout)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "config error: %v\n", err)
+		return 1
 	}
+	sub := "sender-rules " + action
+	steps := &services.Steps{}
+	var output string
+	err = runCLI(*timeout, steps, func(ctx context.Context) error {
+		switch action {
+		case "create":
+			rule, existed, err := services.CreateSenderRule(ctx, cfg, domain.NewSenderRuleInput{App: app, Kind: kind, Value: value})
+			if err != nil {
+				return err
+			}
+			word := "created"
+			if existed {
+				word = "exists"
+			}
+			output = fmt.Sprintf("%s %s\n", word, rule.ID)
+		case "list":
+			rules, err := services.ListSenderRules(ctx, cfg, app)
+			if err != nil {
+				return err
+			}
+			var b strings.Builder
+			for _, r := range rules {
+				_, _ = fmt.Fprintf(&b, "%s %s %s %s\n", r.ID, r.App, r.Kind, r.Value)
+			}
+			output = b.String()
+		case "delete":
+			if err := services.DeleteSenderRule(ctx, cfg, id); err != nil {
+				return err
+			}
+			output = "deleted\n"
+		}
+		return nil
+	})
+	if err != nil {
+		if text, ok := cliFailure(sub, err, *timeout, steps); ok {
+			_, _ = fmt.Fprintln(stderr, text)
+			return 1
+		}
+		return failSenderRules(stderr, action, err)
+	}
+	_, _ = fmt.Fprint(stdout, output)
 	return 0
 }
 

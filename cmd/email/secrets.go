@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
-	"os/signal"
-	"syscall"
 
 	"github.com/techorionai/constellation-platform-go/secrets"
 
@@ -15,27 +14,38 @@ import (
 	"github.com/techorionai/constellation-email/internal/services"
 )
 
-const usageText = "usage: email secrets put <name> (the value is on the standard input) | email secrets delete <name>"
+const usageText = "usage: email secrets put [--timeout <duration>] <name> (the value is on the standard input) | email secrets delete [--timeout <duration>] <name>\n--timeout is from 1s to 10m. The default is 60s."
 
 // runSecrets runs the subcommands "secrets put" and "secrets delete". The value
 // of a secret comes from the standard input, so it is not in the shell history
 // and not in the list of processes. The output never has the value.
 func runSecrets(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) != 2 || (args[0] != "put" && args[0] != "delete") {
+	if len(args) == 0 || (args[0] != "put" && args[0] != "delete") {
 		_, _ = fmt.Fprintln(stderr, usageText)
 		return 2
 	}
-	action, name := args[0], args[1]
+	action := args[0]
+	fs := flag.NewFlagSet("secrets "+action, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	timeout := timeoutFlag(fs)
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 || !checkTimeout(*timeout) {
+		_, _ = fmt.Fprintln(stderr, usageText)
+		return 2
+	}
+	name := fs.Arg(0)
 	cfg, err := config.LoadSecretsCLI()
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "config error: %v\n", err)
 		return 1
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	switch action {
-	case "put":
-		value, err := io.ReadAll(io.LimitReader(stdin, secrets.MaxValueSize+2))
+	cfg.Database, err = config.WithCLILimits(cfg.Database, *timeout)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "config error: %v\n", err)
+		return 1
+	}
+	var value []byte
+	if action == "put" {
+		value, err = io.ReadAll(io.LimitReader(stdin, secrets.MaxValueSize+2))
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "read the value: %v\n", err)
 			return 1
@@ -43,16 +53,25 @@ func runSecrets(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// A shell adds a newline at the end of an echoed value. It is no part of
 		// the secret.
 		value = bytes.TrimSuffix(bytes.TrimSuffix(value, []byte("\n")), []byte("\r"))
-		if err := services.PutSecret(ctx, cfg, name, value); err != nil {
-			_, _ = fmt.Fprintf(stderr, "secrets put failed: %s\n", secretError(err))
+	}
+	steps := &services.Steps{}
+	err = runCLI(*timeout, steps, func(ctx context.Context) error {
+		if action == "put" {
+			return services.PutSecret(ctx, cfg, name, value)
+		}
+		return services.DeleteSecret(ctx, cfg, name)
+	})
+	if err != nil {
+		if text, ok := cliFailure("secrets "+action, err, *timeout, steps); ok {
+			_, _ = fmt.Fprintln(stderr, text)
 			return 1
 		}
+		_, _ = fmt.Fprintf(stderr, "secrets %s failed: %s\n", action, secretError(err))
+		return 1
+	}
+	if action == "put" {
 		_, _ = fmt.Fprintln(stdout, "stored")
-	case "delete":
-		if err := services.DeleteSecret(ctx, cfg, name); err != nil {
-			_, _ = fmt.Fprintf(stderr, "secrets delete failed: %s\n", secretError(err))
-			return 1
-		}
+	} else {
 		_, _ = fmt.Fprintln(stdout, "deleted")
 	}
 	return 0

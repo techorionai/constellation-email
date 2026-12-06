@@ -30,22 +30,24 @@ const (
 var ErrSecretNotFound = errors.New("the secret does not exist")
 
 // secretsCommand runs fn with the secrets service and the audit writer in one
-// transaction. The command runs the migrations first, so that it works on a new
-// database. The relay of a running service moves the audit entry to the audit
+// transaction. The command runs no migration. It stops if a set is not current.
+// The relay of a running service moves the audit entry to the audit
 // stream.
 func secretsCommand(ctx context.Context, cfg config.SecretsCLI, action, name string, fn func(ctx context.Context, svc *secrets.Service) error) error {
 	ring, err := secrets.NewKeyRing(cfg.Secrets)
 	if err != nil {
 		return fmt.Errorf("secrets: %w", err)
 	}
+	setStep(ctx, "connect")
 	db, err := clientpg.New(ctx, cfg.Database)
 	if err != nil {
 		return fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
 	defer db.Close()
-	if err := RunMigrations(ctx, db); err != nil {
+	if err := CheckMigrations(ctx, db); err != nil {
 		return err
 	}
+	setStep(ctx, "command")
 	writer, err := audit.New(auditpg.NewInserter(), audit.Config{App: appName, ClientID: operatorActor})
 	if err != nil {
 		return fmt.Errorf("make the audit writer: %w", err)

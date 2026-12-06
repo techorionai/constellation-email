@@ -28,18 +28,20 @@ type senderRulesCLI struct {
 	list   *queries.ListSenderRulesHandler
 }
 
-// withSenderRules opens the database, runs the migrations, makes the handlers,
+// withSenderRules opens the database, checks the migrations, makes the handlers,
 // and runs fn. The handlers are the same as the handlers of the API. The relay
 // of a running service moves the audit entries to the audit stream.
 func withSenderRules(ctx context.Context, cfg config.SenderRulesCLI, fn func(h senderRulesCLI) error) error {
+	setStep(ctx, "connect")
 	db, err := clientpg.New(ctx, cfg.Database)
 	if err != nil {
 		return fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
 	defer db.Close()
-	if err := RunMigrations(ctx, db); err != nil {
+	if err := CheckMigrations(ctx, db); err != nil {
 		return err
 	}
+	setStep(ctx, "command")
 	writer, err := audit.New(auditpg.NewInserter(), audit.Config{App: appName, ClientID: operatorActor})
 	if err != nil {
 		return fmt.Errorf("make the audit writer: %w", err)
