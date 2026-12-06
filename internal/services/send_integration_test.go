@@ -745,6 +745,8 @@ func TestSendI16_SecretsAndAuth(t *testing.T) {
 	cli := config.SecretsCLI{Secrets: secretsCfg}
 	cli.Database.URL, cli.Database.Database, cli.Database.MaxConns, cli.Database.ConnectTimeout = db.URL, db.Name, 4, 5*time.Second
 
+	migrated(t, db)
+
 	configure := testserver.WithConfigure(func(c *config.Config) {
 		host, port := mp.SMTPHostPort()
 		c.Secrets = secretsCfg
