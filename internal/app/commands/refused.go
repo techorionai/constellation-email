@@ -214,5 +214,5 @@ func writeFailure(ctx context.Context, log *slog.Logger, err error) error {
 		return fmt.Errorf("write the %s: %s", we.what, name)
 	}
 	log.ErrorContext(ctx, "an audit entry is not stored", "writer", we.what, "error_type", "database")
-	return apperrors.NewUnavailable()
+	return apperrors.NewUnavailable().WithCause(we.err)
 }

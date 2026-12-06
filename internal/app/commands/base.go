@@ -100,7 +100,7 @@ func (b *Base) failure(ctx context.Context, what string, err error, unavailable 
 		return mapped
 	}
 	if unavailable {
-		return apperrors.NewUnavailable()
+		return apperrors.NewUnavailable().WithCause(err)
 	}
 	return fmt.Errorf("%s change: %w", what, err)
 }

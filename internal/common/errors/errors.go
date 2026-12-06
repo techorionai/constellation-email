@@ -43,10 +43,24 @@ type ProblemError struct {
 	// RetryAfter is the wait time for the header Retry-After. It is 0 if the
 	// error has no header.
 	RetryAfter time.Duration
+	// Cause is the error that led to the problem. It is not in the text of the
+	// error and not in the answer. A caller can find it with errors.Is and
+	// errors.As, for example the operator subcommands find a PostgreSQL time
+	// limit with it.
+	Cause error
 }
 
 // Error returns the code and the detail.
 func (e *ProblemError) Error() string { return e.Code + ": " + e.Detail }
+
+// Unwrap returns the cause, or nil.
+func (e *ProblemError) Unwrap() error { return e.Cause }
+
+// WithCause sets the cause and returns e.
+func (e *ProblemError) WithCause(err error) *ProblemError {
+	e.Cause = err
+	return e
+}
 
 // NewProblem makes a ProblemError.
 func NewProblem(status int, code, detail string) *ProblemError {
