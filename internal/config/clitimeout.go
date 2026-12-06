@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	clientpg "github.com/techorionai/constellation-platform-go/clients/postgres"
@@ -44,13 +45,20 @@ func WithCLILimits(db clientpg.Config, timeout time.Duration) (clientpg.Config, 
 	}
 	limit := min(timeout, cliServerLimitMax)
 	value := fmt.Sprintf("%dms", limit.Milliseconds())
+	// Keep the original query as it is. Add only the keys that are missing.
 	q := u.Query()
+	var add []string
 	for _, key := range []string{"lock_timeout", "statement_timeout"} {
 		if !q.Has(key) {
-			q.Set(key, value)
+			add = append(add, key+"="+value)
 		}
 	}
-	u.RawQuery = q.Encode()
+	if len(add) > 0 {
+		if u.RawQuery != "" {
+			add = append([]string{u.RawQuery}, add...)
+		}
+		u.RawQuery = strings.Join(add, "&")
+	}
 	db.URL = platformconfig.Secret(u.String())
 	return db, nil
 }

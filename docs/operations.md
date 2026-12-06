@@ -50,6 +50,8 @@ The subcommands `sender-rules create`, `sender-rules list`, `sender-rules delete
 - A command ends in the `--timeout` time plus 2 seconds or less.
 - Each connection of a command has the PostgreSQL settings `lock_timeout` and `statement_timeout`. The value is the `--timeout` value, with a maximum of 30 seconds. A value in the query of `EMAIL_DATABASE__URL` has priority. The service does not use these settings.
 - When the limit ends, the command writes `<subcommand>: time limit <duration> passed while <step>. Another session can hold a lock. See docs/operations.md.` on stderr and exits with code 1. The step is `connect`, `migration check: <table>`, or `command`.
+- For `secrets put`, the time limit and the signals also apply to the read of the value from the standard input.
+- The CLI commands need `EMAIL_DATABASE__URL` in the URL form (`postgres://...`). The key/value form is not supported. The commands keep the query of the URL and add `lock_timeout` and `statement_timeout` if they are not in it.
 - A first `SIGINT` or `SIGTERM` stops the command with the text `<subcommand>: stopped by a signal while <step>.` and exit code 1. A second signal ends the process at once.
 
 ### A CLI command does not end

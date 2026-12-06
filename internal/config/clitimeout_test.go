@@ -61,7 +61,16 @@ func TestU3_WithCLILimits(t *testing.T) {
 			t.Errorf("%s: url = %s", tc.name, u.Redacted())
 		}
 	}
-	_, err := config.WithCLILimits(clientpg.Config{URL: "postgres://u:secretpw@h:bad port/x"}, time.Second)
+	// The other keys keep their original text and order (R5).
+	in := clientpg.Config{URL: platformconfig.Secret("postgres://u:pw@h:5432/email?sslrootcert=%2Fetc%2Fca.pem&application_name=a+b&options=-c%20x%3Dy")}
+	out, err := config.WithCLILimits(in, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := in.URL.Reveal() + "&lock_timeout=3000ms&statement_timeout=3000ms"; out.URL.Reveal() != want {
+		t.Errorf("url = %s, want %s", out.URL.Reveal(), want)
+	}
+	_, err = config.WithCLILimits(clientpg.Config{URL: "postgres://u:secretpw@h:bad port/x"}, time.Second)
 	if err == nil || strings.Contains(err.Error(), "secretpw") {
 		t.Fatalf("error = %v", err)
 	}

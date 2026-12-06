@@ -43,20 +43,18 @@ func runSecrets(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "config error: %v\n", err)
 		return 1
 	}
-	var value []byte
-	if action == "put" {
-		value, err = io.ReadAll(io.LimitReader(stdin, secrets.MaxValueSize+2))
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "read the value: %v\n", err)
-			return 1
-		}
-		// A shell adds a newline at the end of an echoed value. It is no part of
-		// the secret.
-		value = bytes.TrimSuffix(bytes.TrimSuffix(value, []byte("\n")), []byte("\r"))
-	}
 	steps := &services.Steps{}
 	err = runCLI(*timeout, steps, func(ctx context.Context) error {
 		if action == "put" {
+			// The read is in the work function, so the time limit and the
+			// signals also apply to a standard input that blocks.
+			value, err := io.ReadAll(io.LimitReader(stdin, secrets.MaxValueSize+2))
+			if err != nil {
+				return fmt.Errorf("read the value: %w", err)
+			}
+			// A shell adds a newline at the end of an echoed value. It is no
+			// part of the secret.
+			value = bytes.TrimSuffix(bytes.TrimSuffix(value, []byte("\n")), []byte("\r"))
 			return services.PutSecret(ctx, cfg, name, value)
 		}
 		return services.DeleteSecret(ctx, cfg, name)

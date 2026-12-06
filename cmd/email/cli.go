@@ -23,7 +23,7 @@ const cliGrace = 2 * time.Second
 // checkTimeout after the parse.
 func timeoutFlag(fs *flag.FlagSet) *time.Duration {
 	d := new(time.Duration)
-	fs.DurationVar(d, "timeout", config.CLITimeoutDefault, "")
+	fs.DurationVar(d, "timeout", config.CLITimeoutDefault, "total time limit of the command, from 1s to 10m")
 	return d
 }
 
@@ -79,7 +79,7 @@ func cliFailure(sub string, err error, timeout time.Duration, steps *services.St
 		return fmt.Sprintf("%s: %s", sub, pending), true
 	case errors.As(err, &dirty):
 		return fmt.Sprintf("%s: %s", sub, dirty), true
-	case errors.Is(err, context.DeadlineExceeded) || hasPgCode(err, "55P03", "57014") && !errors.Is(err, context.Canceled):
+	case errors.Is(err, context.DeadlineExceeded) || (hasPgCode(err, "55P03", "57014") && !errors.Is(err, context.Canceled)):
 		return fmt.Sprintf("%s: time limit %s passed while %s. Another session can hold a lock. See docs/operations.md.", sub, timeout, steps.Current()), true
 	case errors.Is(err, context.Canceled):
 		return fmt.Sprintf("%s: stopped by a signal while %s.", sub, steps.Current()), true
