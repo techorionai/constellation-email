@@ -34,7 +34,7 @@ const (
 func mapStoreError(err error) error {
 	if errors.Is(err, templates.ErrUnavailable) || errors.Is(err, senderrules.ErrUnavailable) ||
 		errors.Is(err, suppressions.ErrUnavailable) || errors.Is(err, messages.ErrUnavailable) || errors.Is(err, inbound.ErrUnavailable) {
-		return apperrors.NewUnavailable()
+		return apperrors.NewUnavailable().WithCause(err)
 	}
 	return err
 }

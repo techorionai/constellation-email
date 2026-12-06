@@ -7,26 +7,27 @@ The provider credentials are in the secrets store of `platform-go`. The store ke
 The binary has two subcommands. Each reads its config from the same variables as the service, but it needs only the database and the master key.
 
 ```sh
-email secrets put smtp/password < password.txt
-email secrets delete smtp/password
+email secrets put [--timeout <duration>] smtp/password < password.txt
+email secrets delete [--timeout <duration>] smtp/password
 ```
 
 - `put` reads the value from the standard input, so the value is not in the shell history and not in the list of processes. It removes one final newline.
 - A name matches `^[a-z0-9][a-z0-9._:/-]{0,199}$`. A value has 1 byte to 64 KiB.
 - Each command writes one audit entry (`email:secret:put` or `email:secret:delete`) with the actor `operator`. The entry has the name and no value.
 - The service reads the secret at start only. Restart the service after a change.
-- The commands run the migrations first, so they work on a new database.
+- The commands run no migration. Start the email service once before the first command, so that the migrations run. See "A CLI command stops with a migration error".
+- The commands have a time limit. See "Time limit of the CLI commands".
 
 If `EMAIL_SMTP__USERNAME` is set and the secret does not exist, the start fails. The error names the secret and the command.
 
 ## Sender rules
 
-An operator can manage sender rules with the binary. The subcommands use the same application commands as the API, so the same checks and audit entries apply. They need only the `EMAIL_DATABASE__` variables. They run the migrations first.
+An operator can manage sender rules with the binary. The subcommands use the same application commands as the API, so the same checks and audit entries apply. They need only the `EMAIL_DATABASE__` variables. They run no migration. Start the email service once before the first command, so that the migrations run. See "A CLI command stops with a migration error". They have a time limit. See "Time limit of the CLI commands".
 
 ```sh
-docker compose run --rm -T email sender-rules create --app helpdesk --kind address --value support@example.com
-docker compose run --rm -T email sender-rules list [--app helpdesk]
-docker compose run --rm -T email sender-rules delete --id <uuid>
+docker compose run --rm -T email sender-rules create [--timeout <duration>] --app helpdesk --kind address --value support@example.com
+docker compose run --rm -T email sender-rules list [--timeout <duration>] [--app helpdesk]
+docker compose run --rm -T email sender-rules delete [--timeout <duration>] --id <uuid>
 ```
 
 | Subcommand | Output on stdout | Exit codes |
@@ -39,6 +40,44 @@ docker compose run --rm -T email sender-rules delete --id <uuid>
 - The `list` subcommand reads all pages. With no `--app`, it prints the rules of all apps.
 - Each change writes an audit entry with the actor `operator` and `details.origin` `cli`. The entry reaches the audit stream when an email instance runs.
 - The `docker compose run` form starts the dependencies of the email service. Add `--no-deps` for a stack that runs.
+
+## Time limit of the CLI commands
+
+The subcommands `sender-rules create`, `sender-rules list`, `sender-rules delete`, `secrets put`, and `secrets delete` have a total time limit.
+
+- The flag is `--timeout <duration>`, for example `--timeout 90s`. It goes after the subcommand and before the other flags and arguments. For `secrets`, it goes before the name.
+- The default is `60s`. The range is `1s` to `10m`. A value out of the range gives the usage text and exit code 2.
+- A command ends in the `--timeout` time plus 2 seconds or less.
+- Each connection of a command has the PostgreSQL settings `lock_timeout` and `statement_timeout`. The value is the `--timeout` value, with a maximum of 30 seconds. A value in the query of `EMAIL_DATABASE__URL` has priority. The service does not use these settings.
+- When the limit ends, the command writes `<subcommand>: time limit <duration> passed while <step>. Another session can hold a lock. See docs/operations.md.` on stderr and exits with code 1. The step is `connect`, `migration check: <table>`, or `command`.
+- For `secrets put`, the time limit and the signals also apply to the read of the value from the standard input.
+- The CLI commands need `EMAIL_DATABASE__URL` in the URL form (`postgres://...`). The key/value form is not supported. The commands keep the query of the URL and add `lock_timeout` and `statement_timeout` if they are not in it.
+- A first `SIGINT` or `SIGTERM` stops the command with the text `<subcommand>: stopped by a signal while <step>.` and exit code 1. A second signal ends the process at once.
+
+### A CLI command does not end
+
+A time limit message means that a step waited too long. The usual cause is a lock that another session holds. To find the session, run these queries in the database `email`.
+
+```sql
+SELECT pid, application_name, state, wait_event_type, wait_event, backend_start, query
+FROM pg_stat_activity WHERE datname = 'email';
+
+SELECT l.pid, l.locktype, l.mode, l.granted, l.relation::regclass, a.state, a.query
+FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE a.datname = 'email' AND NOT l.granted;
+```
+
+A session with `granted = true` on the same object holds the lock. Check that the session is old and not in use, for example the backend of a command that stopped. Then end it with `SELECT pg_terminate_backend(<pid>)`. Do not end a session of a running email service.
+
+### A CLI command stops with a migration error
+
+The commands run no migration, because the service owns the migrations. They read the version of each of the 4 migration sets and make no change.
+
+- `<subcommand>: migration set <table> is not current. Start the email service first, then run the command again.` The set is not at the newest version, or the database is new. Start the email service once. It runs the migrations at start. On the Compose stack of `constellation-deploy`, the service starts before the commands.
+- `<subcommand>: migration set <table> has a dirty version <v>. See docs/operations.md.` A migration stopped before it ended. See "A migration set has a dirty version".
+
+### A migration set has a dirty version
+
+A dirty version means that a migration file started and did not end. The service does not start with a dirty version. Read the log of the last start of the service. It names the failed migration. Fix the cause. Then restore the database by hand to the state of the version before the failed migration, and set `dirty` to `false` in the table of the set. Do not set `dirty` to `false` before you check the state of the database.
 
 ## The queue
 

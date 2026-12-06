@@ -8,7 +8,7 @@ The service reads environment variables with the prefix `EMAIL_`. A double under
 | `EMAIL_HTTP__ADDR` | `:8080` | The public server |
 | `EMAIL_HTTP__TRUSTED_PROXIES` | empty | A comma list of CIDR prefixes. The default ignores `X-Forwarded-For` |
 | `EMAIL_ADMIN__*` | `:9090` | The admin server (`health.Config`) |
-| `EMAIL_DATABASE__*` | | PostgreSQL (`clients/postgres.Config`). `MAX_CONNS` must be 10 plus the number of send workers or more (14 for the default 4 workers) |
+| `EMAIL_DATABASE__*` | | PostgreSQL (`clients/postgres.Config`). `MAX_CONNS` must be 10 plus the number of send workers or more (14 for the default 4 workers). The CLI subcommands set `lock_timeout` and `statement_timeout` on their own connections. A value in the query of `EMAIL_DATABASE__URL` has priority |
 | `EMAIL_VALKEY__*` | | Valkey (`clients/valkey.Config`). Use the key prefix `email` |
 | `EMAIL_AUTH__*` | | The JWT verifier (`auth/jwt.Config`). `ISSUER` is required |
 | `EMAIL_AUTH__INTROSPECT__*` | cache `30s` | The verifier of personal API tokens. The cache time is 1 s to 60 s. A revoked token stops within seconds when the revocation listener reads the stream of the identity service. The cache time is the upper limit when the listener cannot read |

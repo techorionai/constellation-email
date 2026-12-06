@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	clientpg "github.com/techorionai/constellation-platform-go/clients/postgres"
 	platformconfig "github.com/techorionai/constellation-platform-go/config"
 
 	apperrors "github.com/techorionai/constellation-email/internal/common/errors"
@@ -21,6 +22,20 @@ func rulesCLI(db testserver.DB) config.SenderRulesCLI {
 	var cli config.SenderRulesCLI
 	cli.Database.URL, cli.Database.Database, cli.Database.MaxConns, cli.Database.ConnectTimeout = db.URL, db.Name, 4, 5*time.Second
 	return cli
+}
+
+// migrated runs the migrations of the service. The CLI subcommands do not run them.
+func migrated(t *testing.T, db testserver.DB) {
+	t.Helper()
+	cli := rulesCLI(db)
+	client, err := clientpg.New(context.Background(), cli.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := services.RunMigrations(context.Background(), client); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func ruleCount(t *testing.T, db testserver.DB, app string) int {
@@ -93,6 +108,7 @@ func TestSenderRulesCLI_I1_I2_I4_I5_I6(t *testing.T) {
 // I3: an invalid input gives a validation error and no row.
 func TestSenderRulesCLI_I3_Validation(t *testing.T) {
 	db := env.NewDB(t)
+	migrated(t, db)
 	cli := rulesCLI(db)
 	for _, in := range []domain.NewSenderRuleInput{
 		{App: "helpdesk", Kind: "address", Value: "example.com"},
@@ -111,6 +127,7 @@ func TestSenderRulesCLI_I3_Validation(t *testing.T) {
 // I4a and I4b: list with no rules, and list with no app for two apps.
 func TestSenderRulesCLI_I4a_I4b_List(t *testing.T) {
 	db := env.NewDB(t)
+	migrated(t, db)
 	cli := rulesCLI(db)
 	ctx := context.Background()
 	rules, err := services.ListSenderRules(ctx, cli, "")
@@ -134,10 +151,7 @@ func TestSenderRulesCLI_I4c_I4d_Pages(t *testing.T) {
 	db := env.NewDB(t)
 	cli := rulesCLI(db)
 	ctx := context.Background()
-	// The first call runs the migrations.
-	if _, err := services.ListSenderRules(ctx, cli, "helpdesk"); err != nil {
-		t.Fatal(err)
-	}
+	migrated(t, db)
 	pool := db.Pool(t)
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO sender_rules (id, app, kind, value, created_at)
@@ -194,6 +208,7 @@ func TestSenderRulesCLI_I7_Send(t *testing.T) {
 // path or the lookup path, depending on the timing.
 func TestSenderRulesCLI_ConcurrentCreate(t *testing.T) {
 	db := env.NewDB(t)
+	migrated(t, db)
 	cli := rulesCLI(db)
 	in := domain.NewSenderRuleInput{App: "helpdesk", Kind: "domain", Value: "example.org"}
 	type result struct {

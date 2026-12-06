@@ -58,7 +58,7 @@ func TestSecretsUsage(t *testing.T) {
 		if got := run(args, &stdout, &stderr); got != 2 {
 			t.Fatalf("%v: exit code = %d, want 2", args, got)
 		}
-		if !strings.Contains(stderr.String(), "usage: email secrets put <name>") {
+		if !strings.Contains(stderr.String(), "usage: email secrets put [--timeout <duration>] <name>") {
 			t.Fatalf("%v: stderr = %q", args, stderr.String())
 		}
 	}
